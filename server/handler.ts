@@ -11,15 +11,36 @@ export interface LedgerStore {
   get(): Promise<StoredLedger | null>;
   compareAndSet(expectedVersion: number | null, data: unknown): Promise<CasResult>;
 }
+export interface BackupMeta {
+  id: string;
+  savedAt: string;
+  version: number;
+  label: string;
+  expenseCount: number;
+  paymentCount: number;
+}
+export interface BackupStore {
+  add(meta: BackupMeta, data: unknown): Promise<void>;
+  list(): Promise<BackupMeta[]>;
+  get(id: string): Promise<unknown | null>;
+}
 export interface ServerDeps {
   store: LedgerStore;
   passcode: string | undefined;
+  backups?: BackupStore;
+  now?: () => Date;
+  log?: (message: string) => void;
 }
+
+export const MAX_BACKUPS = 100;
+export const BACKUP_TIMEOUT_MS = 3000;
 
 export const MAX_BODY_BYTES = 2_000_000;
 export const MAX_ATTEMPTS = 5;
 
 const API_PATH = "/api/ledger";
+const BACKUPS_PATH = "/api/backups";
+const BACKUP_ID = /^\d{1,16}-\d{1,16}$/;
 
 const ACTION_PROPS: Record<string, string[]> = {
   addPerson: ["name"],
@@ -29,9 +50,57 @@ const ACTION_PROPS: Record<string, string[]> = {
   addSettlement: ["input"],
   deleteSettlement: ["id"],
   replace: ["data"],
+  restoreBackup: ["id"],
 };
 
 class StoreFailure extends Error {}
+
+interface Ctx {
+  store: LedgerStore;
+  backups: BackupStore | undefined;
+  now: () => Date;
+  log: (message: string) => void;
+}
+
+function withTimeout<T>(p: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), BACKUP_TIMEOUT_MS);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+async function snapshot(ctx: Ctx, version: number, data: unknown, label: string): Promise<void> {
+  const backups = ctx.backups;
+  if (!backups) return;
+  try {
+    const at = ctx.now();
+    const counts = Ledger.fromJSON(data);
+    const meta: BackupMeta = {
+      id: `${at.getTime()}-${version}`,
+      savedAt: at.toISOString(),
+      version,
+      label,
+      expenseCount: counts.listExpenses().length,
+      paymentCount: counts.listSettlements().length,
+    };
+    await withTimeout(Promise.resolve().then(() => backups.add(meta, data)));
+  } catch {
+    try {
+      ctx.log("Backup failed: the snapshot could not be saved");
+    } catch {
+      // ignore logger failures
+    }
+  }
+}
 
 function respond(status: number, body: unknown, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -110,36 +179,41 @@ function parseStored(stored: StoredLedger): Ledger | null {
   }
 }
 
-function applyAction(ledger: Ledger, body: Record<string, unknown>): void {
+function applyAction(ledger: Ledger, body: Record<string, unknown>): string {
   const a = body.action as string;
   switch (a) {
     case "addPerson":
-      ledger.addPerson(body.name as string);
-      return;
+      return "Added " + ledger.addPerson(body.name as string).name;
     case "addExpense":
-      ledger.addExpense(body.input as never);
-      return;
+      return `Added "${ledger.addExpense(body.input as never).description}"`;
     case "updateExpense":
-      ledger.updateExpense(body.id as string, body.input as never);
-      return;
-    case "deleteExpense":
+      return `Edited "${ledger.updateExpense(body.id as string, body.input as never).description}"`;
+    case "deleteExpense": {
+      const description = ledger.getExpense(body.id as string).description;
       ledger.deleteExpense(body.id as string);
-      return;
-    case "addSettlement":
-      ledger.addSettlement(body.input as never);
-      return;
-    case "deleteSettlement":
+      return `Deleted "${description}"`;
+    }
+    case "addSettlement": {
+      const s = ledger.addSettlement(body.input as never);
+      return `Recorded a payment from ${ledger.getPerson(s.from).name} to ${ledger.getPerson(s.to).name}`;
+    }
+    case "deleteSettlement": {
+      const s = ledger.listSettlements().find((x) => x.id === body.id);
       ledger.deleteSettlement(body.id as string);
-      return;
+      return `Deleted a payment from ${ledger.getPerson(s!.from).name} to ${ledger.getPerson(s!.to).name}`;
+    }
   }
+  return "";
 }
 
 async function storeAccess(
-  store: LedgerStore,
+  ctx: Ctx,
   method: string,
   body: Record<string, unknown> | null,
 ): Promise<Response> {
+  const store = ctx.store;
   let replaceLedger: Ledger | null = null;
+  let replaceLabel = "Replaced all data";
   if (method === "POST" && body!.action === "replace") {
     try {
       replaceLedger = Ledger.fromJSON(body!.data);
@@ -148,8 +222,39 @@ async function storeAccess(
       return fail(422, "INVALID_DATA");
     }
     if (!hasMembers(replaceLedger)) return fail(422, "MISSING_MEMBERS");
+  } else if (method === "POST" && body!.action === "restoreBackup") {
+    const backups = ctx.backups;
+    if (!backups) return fail(503, "BACKUP_NOT_CONFIGURED");
+    const id = body!.id as string;
+    let raw: unknown;
+    try {
+      raw = await backups.get(id);
+    } catch {
+      return fail(503, "BACKUP_UNAVAILABLE");
+    }
+    if (raw === null || raw === undefined) return fail(422, "UNKNOWN_BACKUP");
+    try {
+      replaceLedger = Ledger.fromJSON(raw);
+    } catch {
+      return fail(422, "INVALID_DATA");
+    }
+    if (!hasMembers(replaceLedger)) return fail(422, "MISSING_MEMBERS");
+    let savedAt: string | null = null;
+    try {
+      const metas = await withTimeout(Promise.resolve().then(() => backups.list()));
+      const m = Array.isArray(metas) ? metas.find((x) => x && x.id === id) : undefined;
+      if (m && typeof m.savedAt === "string") savedAt = m.savedAt;
+    } catch {
+      // fall back to the time encoded in the id
+    }
+    if (savedAt === null) {
+      const d = new Date(Number(id.split("-")[0]));
+      savedAt = Number.isNaN(d.getTime()) ? id : d.toISOString();
+    }
+    replaceLabel = "Restored the backup from " + savedAt;
   }
 
+  let pendingSeed: { version: number; data: unknown } | null = null;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const stored = await storeGet(store);
 
@@ -160,14 +265,20 @@ async function storeAccess(
       }
       const seed = seedLedger().toJSON();
       const r = await storeCas(store, null, seed);
-      if (r.ok) return success(r.version, seed);
+      if (r.ok) {
+        await snapshot(ctx, r.version, seed, "Started fresh");
+        return success(r.version, seed);
+      }
       continue;
     }
 
     if (replaceLedger) {
       const data = replaceLedger.toJSON();
       const r = await storeCas(store, stored ? stored.version : null, data);
-      if (r.ok) return success(r.version, data);
+      if (r.ok) {
+        await snapshot(ctx, r.version, data, replaceLabel);
+        return success(r.version, data);
+      }
       continue;
     }
 
@@ -175,25 +286,32 @@ async function storeAccess(
     let version: number;
     if (!stored) {
       const seed = seedLedger();
-      const r = await storeCas(store, null, seed.toJSON());
+      const seedData = seed.toJSON();
+      const r = await storeCas(store, null, seedData);
       if (!r.ok) continue;
       ledger = seed;
       version = r.version;
+      pendingSeed = { version: r.version, data: seedData };
     } else {
       const parsed = parseStored(stored);
       if (!parsed) return fail(500, "STORED_DATA_INVALID");
       ledger = parsed;
       version = stored.version;
     }
+    let label: string;
     try {
-      applyAction(ledger, body!);
+      label = applyAction(ledger, body!);
     } catch (err) {
       if (err instanceof LedgerError) return fail(422, err.code);
       throw err;
     }
     const data = ledger.toJSON();
     const r = await storeCas(store, version, data);
-    if (r.ok) return success(r.version, data);
+    if (r.ok) {
+      if (pendingSeed) await snapshot(ctx, pendingSeed.version, pendingSeed.data, "Started fresh");
+      await snapshot(ctx, r.version, data, label);
+      return success(r.version, data);
+    }
   }
   return fail(409, "CONFLICT");
 }
@@ -205,7 +323,7 @@ async function process(request: Request, deps: ServerDeps): Promise<Response> {
   } catch {
     return fail(404, "NOT_FOUND");
   }
-  if (pathname !== API_PATH) return fail(404, "NOT_FOUND");
+  if (pathname !== API_PATH && pathname !== BACKUPS_PATH) return fail(404, "NOT_FOUND");
 
   const passcode: unknown = deps.passcode;
   if (!validPasscodeConfig(passcode)) return fail(500, "SERVER_MISCONFIGURED");
@@ -215,6 +333,17 @@ async function process(request: Request, deps: ServerDeps): Promise<Response> {
   if (!authOk) return fail(401, "UNAUTHORIZED", { "WWW-Authenticate": "Bearer" });
 
   const method = request.method;
+  if (pathname === BACKUPS_PATH) {
+    if (method !== "GET") return fail(405, "METHOD_NOT_ALLOWED", { Allow: "GET" });
+    if (!deps.backups) return fail(503, "BACKUP_NOT_CONFIGURED");
+    let list: BackupMeta[];
+    try {
+      list = await deps.backups.list();
+    } catch {
+      return fail(503, "BACKUP_UNAVAILABLE");
+    }
+    return respond(200, { backups: list });
+  }
   if (method !== "GET" && method !== "POST") return fail(405, "METHOD_NOT_ALLOWED", { Allow: "GET, POST" });
 
   let body: Record<string, unknown> | null = null;
@@ -236,10 +365,19 @@ async function process(request: Request, deps: ServerDeps): Promise<Response> {
     for (const prop of ACTION_PROPS[action]) {
       if (!has(obj, prop)) return fail(400, "BAD_REQUEST");
     }
+    if (action === "restoreBackup" && (typeof obj.id !== "string" || !BACKUP_ID.test(obj.id))) {
+      return fail(400, "BAD_REQUEST");
+    }
     body = obj;
   }
 
-  return storeAccess(deps.store, method, body);
+  const ctx: Ctx = {
+    store: deps.store,
+    backups: deps.backups,
+    now: deps.now ?? (() => new Date()),
+    log: deps.log ?? ((m: string) => console.error(m)),
+  };
+  return storeAccess(ctx, method, body);
 }
 
 export async function handleRequest(request: Request, deps: ServerDeps): Promise<Response> {

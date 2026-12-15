@@ -92,7 +92,8 @@ export function createRedisBackupStore(redis: RedisLike, prefix?: string): Backu
 
 #### `api/backups.ts` and `api/ledger.ts`
 - `api/backups.ts` is a Vercel Web-standard function like `api/ledger.ts` (`export default { fetch }`) delegating to `handleRequest`.
-- Both build `deps.backups` from the env vars `BACKUP_UPSTASH_REDIS_REST_URL` and `BACKUP_UPSTASH_REDIS_REST_TOKEN`, or else `BACKUP_KV_REST_API_URL` and `BACKUP_KV_REST_API_TOKEN` (the names Vercel creates when the database is connected with the prefix `BACKUP`). If neither pair is complete, `backups` is undefined. Nothing secret is logged.
+- Both build `deps.backups` from the env vars `BACKUP_UPSTASH_REDIS_REST_URL` and `BACKUP_UPSTASH_REDIS_REST_TOKEN`, or else `BACKUP_KV_REST_API_URL` and `BACKUP_KV_REST_API_TOKEN` (the names Vercel creates when the database is connected with the prefix `BACKUP`). If neither pair is complete, `backups` is undefined. If building the backup client throws (for example a malformed URL such as `redis://bad`), `backups` is also undefined, so `/api/ledger` keeps working and `/api/backups` answers 503 `BACKUP_NOT_CONFIGURED`. Nothing secret is logged.
+- Testable through the default exports: with `APP_PASSCODE` valid and an authorized `GET /api/backups`, these env cases return 503 `BACKUP_NOT_CONFIGURED`: no backup vars; URL only; token only; `BACKUP_UPSTASH_REDIS_REST_URL` with `BACKUP_KV_REST_API_TOKEN` (mixed halves); only the main-database vars; a complete pair whose URL is `redis://bad`. A complete pair (either naming) pointing at an unreachable `https://127.0.0.1:9` returns 503 `BACKUP_UNAVAILABLE`.
 - `.env.example` gets placeholder lines for the backup pair. `DEPLOY.md` explains how to create the second database in Vercel (Storage → Upstash → Create, connect with prefix `BACKUP`) and that the app works without it, just without backups.
 
 ### Part 2: Client API (`src/ui/api.ts`)

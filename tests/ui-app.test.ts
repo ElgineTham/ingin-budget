@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:3000/"}
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { Ledger } from "../src/ledger";
-import { exportText, loadLedger } from "../src/ui/storage";
+import { loadLedger } from "../src/ui/storage";
 import {
   KEY,
   memStore,
@@ -39,7 +39,7 @@ afterEach(cleanup);
 
 const MSG = {
   SPLIT: "Split doesn't add up. Check the people and amounts.",
-  SAVE: "Couldn't save on this device. Export a backup now.",
+  SAVE: "Couldn't save on this device.",
   OVER: "That would make payments exceed what's owed.",
   INVALID_BACKUP: "That backup isn't valid.",
 };
@@ -289,7 +289,7 @@ describe("history", () => {
     expect(must("history-delete-e1").tagName).toBe("BUTTON");
     expect(must("history-delete-s1").tagName).toBe("BUTTON");
     expect(q("history-empty")).toBeNull();
-    expect(attr("back-link", "href")).toBe("#/");
+    expect(q("back-link")).toBeNull(); // cloud-backups AC-15: the tab bar replaces the back link
   });
 
   it("AC-23 same-date ordering: expenses before settlements, higher id first (e10 before e9)", () => {
@@ -971,142 +971,7 @@ describe("payment form", () => {
   });
 });
 
-describe("backup", () => {
-  function extra(): Ledger {
-    const L = base(true);
-    L.addExpense(eq({ description: "Imported", split: { type: "equal", participants: ["p1", "p2"] } }));
-    return L;
-  }
-
-  it("AC-28 export text and download link", () => {
-    const store = memStore(seed17());
-    mount(store, "#/backup");
-    const L = stored(store);
-    const expected = exportText(L);
-    const ta = must("export-text") as HTMLTextAreaElement;
-    expect(ta.tagName).toBe("TEXTAREA");
-    expect(ta.hasAttribute("readonly")).toBe(true);
-    expect(ta.value).toBe(expected);
-    const a = must("export-download");
-    expect(a.tagName).toBe("A");
-    expect(a.getAttribute("download")).toBe("ingin-budget-backup-2024-03-15.json");
-    const href = a.getAttribute("href")!;
-    const prefix = "data:application/json;charset=utf-8,";
-    expect(href.startsWith(prefix)).toBe(true);
-    expect(decodeURIComponent(href.slice(prefix.length))).toBe(ta.value);
-    expect(href).toBe(prefix + encodeURIComponent(expected));
-    expect(attr("back-link", "href")).toBe("#/");
-  });
-
-  it("AC-28 import inputs have the contracted shape", () => {
-    mount(memStore(), "#/backup");
-    expect(must("import-file").tagName).toBe("INPUT");
-    expect(attr("import-file", "type")).toBe("file");
-    expect(attr("import-file", "accept")).toBe("application/json,.json");
-    expect(must("import-text").tagName).toBe("TEXTAREA");
-    expect(q("import-confirm")).toBeNull();
-  });
-
-  it("AC-29 import with confirm yes", () => {
-    const store = memStore();
-    mount(store, "#/backup");
-    const L = extra();
-    set("import-text", exportText(L));
-    const before = state(store);
-    click("import-submit");
-    expect(text("import-confirm")).toContain("Replace all current data?");
-    expect(q("import-confirm-yes")).not.toBeNull();
-    expect(q("import-confirm-no")).not.toBeNull();
-    expectUnsaved(store, before);
-    click("import-confirm-yes");
-    expect(hash()).toBe("#/");
-    expect(q("person-card-p1")).not.toBeNull();
-    expect(text("person-balance-p1")).toBe("+$45.00");
-    expect(text("person-balance-p2")).toBe("-$45.00");
-    expect(stored(store).toJSON()).toEqual(L.toJSON());
-  });
-
-  it("AC-44 import then confirm no changes nothing", () => {
-    const store = memStore();
-    mount(store, "#/backup");
-    const before = state(store);
-    set("import-text", exportText(extra()));
-    click("import-submit");
-    expect(q("import-confirm")).not.toBeNull();
-    click("import-confirm-no");
-    expect(q("import-confirm")).toBeNull();
-    expect(hash()).toBe("#/backup");
-    expectUnsaved(store, before);
-    go("#/");
-    expect(text("person-balance-p1")).toBe("$0.00");
-  });
-
-  const badCases = (): [string, string, string][] => {
-    const bobOnly = new Ledger();
-    bobOnly.addPerson("Bob");
-    return [
-      ["not json", "not json", MSG.INVALID_BACKUP],
-      ["version 2", '{"version":2}', MSG.INVALID_BACKUP],
-      ["missing members", JSON.stringify(bobOnly.toJSON()), "Backup must include Elgine and Celine."],
-      ["empty", "", MSG.INVALID_BACKUP],
-    ];
-  };
-  for (const [name, content, msg] of badCases()) {
-    it(`AC-43 bad import rejected: ${name}`, () => {
-      const store = memStore(seed17());
-      mount(store, "#/backup");
-      const before = state(store);
-      set("import-text", content);
-      click("import-submit");
-      expect(text("form-error")).toBe(msg);
-      expect(q("import-confirm")).toBeNull();
-      expect(hash()).toBe("#/backup");
-      expectUnsaved(store, before);
-      go("#/");
-      expect(text("person-balance-p1")).toBe("+$90.00");
-    });
-  }
-
-  it("AC-30 import-file loads file text into import-text", async () => {
-    mount(memStore(), "#/backup");
-    const content = exportText(extra());
-    const file = { name: "b.json", type: "application/json", text: async () => content };
-    const input = must("import-file");
-    Object.defineProperty(input, "files", { value: [file], configurable: true });
-    input.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(val("import-text")).toBe(content));
-  });
-
-  it("AC-54 imported backup where Elgine/Celine are not p1/p2", () => {
-    const L = new Ledger();
-    L.addPerson("Bob");
-    L.addPerson("Elgine");
-    L.addPerson("Celine");
-    L.addExpense({
-      description: "Odd",
-      amountCents: 1000,
-      paidBy: "p2",
-      date: "2024-03-01",
-      split: { type: "equal", participants: ["p2", "p3"] },
-    });
-    const store = memStore();
-    mount(store, "#/backup");
-    set("import-text", exportText(L));
-    click("import-submit");
-    click("import-confirm-yes");
-    expect(hash()).toBe("#/");
-    const c2 = must("person-card-p2");
-    const c3 = must("person-card-p3");
-    expect(follows(c2, c3)).toBe(true);
-    expect(q("person-card-p1")).toBeNull();
-    expect(q("person-card-p4")).toBeNull();
-    expect(text("person-toggle-p2")).toBe("Elgine");
-    expect(text("person-toggle-p3")).toBe("Celine");
-    expect(text("person-balance-p2")).toBe("+$5.00");
-    expect(text("person-balance-p3")).toBe("-$5.00");
-    expect(ids("person-card-")).toEqual(["person-card-p2", "person-card-p3"]);
-  });
-
+describe("backup (layout persistence only; export/import UI superseded by cloud-backups spec)", () => {
   it("AC-54 same layout loads from storage on mount", () => {
     const L = new Ledger();
     L.addPerson("Bob");
@@ -1340,7 +1205,7 @@ describe("safety and unicode", () => {
 });
 
 describe("AC-47 save failure on every screen and mutation path", () => {
-  const BANNER = "Couldn't save on this device. Export a backup now.";
+  const BANNER = "Couldn't save on this device.";
 
   function owing(): Ledger {
     const L = base();
@@ -1399,19 +1264,6 @@ describe("AC-47 save failure on every screen and mutation path", () => {
     set("add-person-name", "Bob");
     click("add-person-submit");
     expect(optionList("field-paid-by")).toContainEqual({ value: "p3", text: "Bob" });
-    expect(text("save-error")).toBe(BANNER);
-  });
-
-  it("AC-47 backup import keeps change and shows banner", () => {
-    const store = throwingStore(base());
-    mount(store, "#/backup");
-    expect(q("save-error")).toBeNull();
-    set("import-text", exportText(owing()));
-    click("import-submit");
-    click("import-confirm-yes");
-    expect(hash()).toBe("#/");
-    expect(text("person-balance-p1")).toBe("+$45.00");
-    expect(text("person-balance-p2")).toBe("-$45.00");
     expect(text("save-error")).toBe(BANNER);
   });
 

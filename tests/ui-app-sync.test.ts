@@ -236,7 +236,7 @@ describe("startup and passcode screen", () => {
     fireVisibility("visible");
     api.resolveLoad(ok(4, A1()));
     await settle();
-    expect(JSON.parse((must("export-text") as HTMLTextAreaElement).value)).toEqual(plain(A1().toJSON()));
+    must("backups-explain"); // the export text no longer exists; the Backups screen re-renders instead
   });
 
   it("AC-45: a load that finished while on a form route is used by the next submit's navigation", async () => {
@@ -466,27 +466,6 @@ describe("mutations", () => {
     api.resolveAct(ok(2, L));
     await settle();
     expect(hash()).toBe("#/expense/new");
-    expectCache(store, 2, L);
-  });
-
-  it("AC-48: import (confirm yes) sends replace with the parsed data", async () => {
-    const api = new FakeApi();
-    const imp = A();
-    imp.addPerson("Bob");
-    imp.addExpense({ description: "Groceries", amountCents: 9000, paidBy: "p1", date: "2024-03-05", split: { type: "equal", participants: ["p1", "p2", "p3"] } } as any);
-    const { store } = await boot(api, A(), "#/backup");
-    set("import-text", JSON.stringify(imp.toJSON(), null, 2));
-    click("import-submit");
-    must("import-confirm");
-    expect(api.actCount).toBe(0);
-    click("import-confirm-yes");
-    expect(api.acts.length).toBe(1);
-    expect(api.acts[0].action).toEqual({ action: "replace", data: plain(imp.toJSON()) });
-    const L = withOther(imp);
-    api.resolveAct(ok(2, L));
-    await settle();
-    expect(hash()).toBe("#/");
-    expectBalances(L);
     expectCache(store, 2, L);
   });
 
@@ -958,26 +937,6 @@ describe("sync error handling", () => {
     expect(api.actCount).toBe(1);
   });
 
-  it("AC-64: in flight, import-confirm-yes is disabled and ignores a second click", async () => {
-    const api = new FakeApi();
-    await boot(api, A(), "#/backup");
-    set("import-text", JSON.stringify(A1().toJSON()));
-    click("import-submit");
-    click("import-confirm-yes");
-    expect(isDisabled("import-confirm-yes")).toBe(true);
-    click("import-confirm-yes");
-    expect(api.actCount).toBe(1);
-    api.resolveAct(fail("NETWORK"));
-    await settle();
-    // Spec: "The button is re-enabled when the call fails."
-    const again = q("import-confirm-yes") as HTMLButtonElement | null;
-    expect(again).not.toBeNull();
-    expect(again!.disabled).toBe(false);
-    expect(api.actCount).toBe(1);
-    expect(text("form-error")).toBe(MSG.NETWORK_ACTION);
-    expect(hash()).toBe("#/backup");
-  });
-
   it("AC-65: unmount while load is pending: later result changes nothing", async () => {
     const api = new FakeApi();
     const { root, app, store } = mountSync(api);
@@ -1029,40 +988,5 @@ describe("sync error handling", () => {
     for (const id of ["load-error", "sync-banner", "form-error", "save-error", "passcode-screen"]) {
       expect(q(id), id).toBeNull();
     }
-  });
-
-  it("AC-68: invalid imports show the old messages and make no act call", async () => {
-    const bob = new Ledger();
-    bob.addPerson("Bob");
-    const api = new FakeApi();
-    await boot(api, A(), "#/backup");
-    const cases: [string, string][] = [
-      ["not json", MSG.INVALID_BACKUP],
-      ['{"version":2}', MSG.INVALID_BACKUP],
-      [JSON.stringify(bob.toJSON()), MSG.MISSING],
-    ];
-    for (const [t, msg] of cases) {
-      set("import-text", t);
-      click("import-submit");
-      expect(text("form-error"), t).toBe(msg);
-      expect(q("import-confirm")).toBeNull();
-    }
-    expect(api.actCount).toBe(0);
-  });
-
-  it("AC-68: valid import asks for confirmation; No makes no call; Yes calls replace", async () => {
-    const api = new FakeApi();
-    await boot(api, A(), "#/backup");
-    const data = A1().toJSON();
-    set("import-text", JSON.stringify(data));
-    click("import-submit");
-    expect(must("import-confirm").textContent).toContain("Replace all current data?");
-    expect(api.actCount).toBe(0);
-    click("import-confirm-no");
-    expect(q("import-confirm")).toBeNull();
-    expect(api.actCount).toBe(0);
-    click("import-submit");
-    click("import-confirm-yes");
-    expect(api.acts.map((a) => a.action)).toEqual([{ action: "replace", data: plain(data) }]);
   });
 });

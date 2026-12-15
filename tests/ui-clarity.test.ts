@@ -136,8 +136,10 @@ describe("AC-3 order", () => {
       "person-card-p2",
       "person-toggle-p2",
       "person-balance-p2",
-      "nav-add-expense",
       "nav-record-payment",
+      "nav-add-expense",
+      "tab-bar",
+      "nav-home",
       "nav-history",
       "nav-backup",
     ]);

@@ -26,7 +26,7 @@ const ORIGINAL: Record<string, string> = {
   INVALID_DATA: "That backup isn't valid.",
   INVALID_JSON: "That backup isn't valid.",
   MISSING_MEMBERS: "Backup must include Elgine and Celine.",
-  SAVE_FAILED: "Couldn't save on this device. Export a backup now.",
+  SAVE_FAILED: "Couldn't save on this device.",
   EMPTY: "Enter an amount.",
   INVALID_FORMAT: "Enter an amount like 12.50.",
   TOO_MANY_DECIMALS: "Use at most 2 decimal places.",

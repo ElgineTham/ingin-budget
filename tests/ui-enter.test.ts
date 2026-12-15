@@ -177,19 +177,6 @@ describe("Enter does nothing where it should not act", () => {
     expect(hash()).toBe("#/payment/new");
     expect(q("form-error")).toBeNull();
   });
-
-  it("AC-74: Enter in import-text and import-file does nothing", () => {
-    const store = memStore();
-    mount(store, "#/backup");
-    set("import-text", JSON.stringify(stored(store).toJSON()));
-    for (const f of ["import-text", "import-file"]) {
-      const ev = pressKey(f, "Enter");
-      expect(ev.defaultPrevented, f).toBe(false);
-    }
-    expect(q("import-confirm")).toBeNull();
-    expect(q("form-error")).toBeNull();
-    expect(hash()).toBe("#/backup");
-  });
 });
 
 describe("enterkeyhint", () => {

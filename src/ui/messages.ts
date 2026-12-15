@@ -11,7 +11,10 @@ export type MessageCode =
   | "NETWORK"
   | "NETWORK_ACTION"
   | "SERVER_ERROR"
-  | "OFFLINE";
+  | "OFFLINE"
+  | "UNKNOWN_BACKUP"
+  | "BACKUP_UNAVAILABLE"
+  | "BACKUP_NOT_CONFIGURED";
 
 const MESSAGES: Record<MessageCode, string> = {
   INVALID_NAME: "Name must be 1-50 characters.",
@@ -30,12 +33,15 @@ const MESSAGES: Record<MessageCode, string> = {
   INVALID_DATA: "That backup isn't valid.",
   INVALID_JSON: "That backup isn't valid.",
   MISSING_MEMBERS: "Backup must include Elgine and Celine.",
-  SAVE_FAILED: "Couldn't save on this device. Export a backup now.",
+  SAVE_FAILED: "Couldn't save on this device.",
   UNAUTHORIZED: "Wrong passcode.",
   NETWORK: "Can't reach the server. Check your connection.",
   NETWORK_ACTION: "Can't reach the server. It may not have saved, so check History before trying again.",
   SERVER_ERROR: "Something went wrong on the server. Try again.",
   OFFLINE: "Offline. Showing last synced data.",
+  UNKNOWN_BACKUP: "That backup no longer exists.",
+  BACKUP_UNAVAILABLE: "Can't reach the backup database. Try again.",
+  BACKUP_NOT_CONFIGURED: "Backups aren't set up on the server yet.",
   EMPTY: "Enter an amount.",
   INVALID_FORMAT: "Enter an amount like 12.50.",
   TOO_MANY_DECIMALS: "Use at most 2 decimal places.",

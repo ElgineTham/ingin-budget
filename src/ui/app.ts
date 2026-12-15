@@ -1,22 +1,14 @@
 import { Ledger, LedgerError } from "../ledger";
 import type { Expense, ExpenseInput, Person, Settlement, SplitInput } from "../ledger";
 import { CACHE_KEY, isValidPasscode } from "./api";
-import type { Api, ApiAction, ApiResult } from "./api";
+import type { Api, ApiAction, ApiResult, BackupMeta } from "./api";
 import { formatDate, todayLocal } from "./dates";
 import { messageFor } from "./messages";
 import type { MessageCode } from "./messages";
 import { centsToInput, formatCents, formatSignedCents, parseAmount } from "./money";
 import { parseRoute } from "./routes";
 import type { Route } from "./routes";
-import {
-  MEMBERS,
-  STORAGE_KEY,
-  exportFilename,
-  exportText,
-  loadLedger,
-  parseBackup,
-  saveLedger,
-} from "./storage";
+import { MEMBERS, STORAGE_KEY, loadLedger, saveLedger } from "./storage";
 import type { KeyValueStore } from "./storage";
 
 type Attrs = Record<string, string>;
@@ -115,6 +107,16 @@ export function mountApp(
   let offline = false;
   let loadInFlight = false;
   let epoch = 0;
+
+  // Backups screen state (sync mode only).
+  type BackupsState =
+    | { status: "loading" }
+    | { status: "error"; code: MessageCode }
+    | { status: "ok"; list: BackupMeta[] };
+  let backupsState: BackupsState = { status: "loading" };
+  let backupsActive = false;
+  let backupsToken = 0;
+  let backupsConfirmId: string | null = null;
 
   if (!sync) {
     const initial = loadLedger(store);
@@ -427,7 +429,15 @@ export function mountApp(
 
   function dashboardScreen(): HTMLElement {
     const lg = L();
-    const screen = el("section", { cls: "screen has-dock" }, el("h1", {}, "Ingin Budget"));
+    const titleRow = el("div", { cls: "title-row" }, el("h1", {}, "Ingin Budget"));
+    if (sync) {
+      const refresh = button("sync-refresh", "Refresh", "btn secondary quiet");
+      refresh.addEventListener("click", () => {
+        void startLoad();
+      });
+      titleRow.append(refresh);
+    }
+    const screen = el("section", { cls: "screen has-tabs" }, titleRow);
     for (const name of MEMBERS) {
       const p = lg.findPersonByName(name);
       if (!p) continue;
@@ -438,25 +448,12 @@ export function mountApp(
     }
     screen.append(
       el(
-        "nav",
-        { cls: "nav section" },
-        el(
-          "div",
-          { cls: "dock" },
-          link("nav-add-expense", "#/expense/new", "Add expense", "btn primary"),
-          link("nav-record-payment", "#/payment/new", "Record payment", "btn secondary"),
-        ),
-        link("nav-history", "#/history", "History", "btn secondary quiet"),
-        link("nav-backup", "#/backup", "Backup", "btn secondary quiet"),
+        "div",
+        { cls: "action-row" },
+        link("nav-record-payment", "#/payment/new", "Record payment", "btn secondary"),
+        link("nav-add-expense", "#/expense/new", "Add expense", "btn primary"),
       ),
     );
-    if (sync) {
-      const refresh = button("sync-refresh", "Refresh", "btn secondary quiet");
-      refresh.addEventListener("click", () => {
-        void startLoad();
-      });
-      screen.querySelector(".nav")!.append(refresh);
-    }
     return screen;
   }
 
@@ -611,7 +608,7 @@ export function mountApp(
   function historyScreen(): HTMLElement {
     const lg = L();
     const eb = errorBox();
-    const screen = el("section", { cls: "screen" }, backLink(), el("h1", {}, "History"), eb.host);
+    const screen = el("section", { cls: "screen has-tabs" }, el("h1", {}, "History"), eb.host);
     const rows: { date: string; kind: 0 | 1; num: number; node: () => HTMLElement }[] = [];
     for (const e of lg.listExpenses()) {
       rows.push({ date: e.date, kind: 0, num: idNum(e.id), node: () => historyRow(e, null, eb) });
@@ -1044,92 +1041,140 @@ export function mountApp(
     );
   }
 
-  function backupScreen(): HTMLElement {
-    const lg = L();
-    const eb = errorBox();
-    const text = exportText(lg);
-    const exportArea = el("textarea", { t: "export-text", readonly: "", rows: "8", cls: "mono" });
-    exportArea.value = text;
-    const download = el(
-      "a",
-      {
-        t: "export-download",
-        cls: "btn secondary",
-        download: exportFilename(deps.now()),
-        href: "data:application/json;charset=utf-8," + encodeURIComponent(text),
-      },
-      "Download backup",
+  function formatBackupTime(savedAt: string): string {
+    return new Date(savedAt).toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+
+  function plural(n: number, one: string, many: string): string {
+    return `${n} ${n === 1 ? one : many}`;
+  }
+
+  function backupRow(m: BackupMeta, screen: HTMLElement, eb: ErrorBox): HTMLElement {
+    const restore = button(`backup-restore-${m.id}`, "Restore", "btn small secondary");
+    const row = el(
+      "div",
+      { t: `backup-row-${m.id}`, cls: "backup-row" },
+      el("span", { t: `backup-time-${m.id}`, cls: "backup-time" }, formatBackupTime(m.savedAt)),
+      el("span", { t: `backup-label-${m.id}`, cls: "backup-label" }, m.label),
+      el(
+        "span",
+        { t: `backup-detail-${m.id}`, cls: "backup-detail" },
+        `${plural(m.expenseCount, "expense", "expenses")}, ${plural(m.paymentCount, "payment", "payments")}`,
+      ),
+      restore,
     );
-    const file = el("input", { t: "import-file", type: "file", accept: "application/json,.json" });
-    const importText = el("textarea", {
-      t: "import-text",
-      rows: "6",
-      cls: "mono",
-      placeholder: "Paste backup JSON",
-    });
-    const confirmHost = el("div");
-    file.addEventListener("change", async () => {
-      const f = file.files && file.files[0];
-      if (!f) return;
-      const content = await f.text();
-      if (!mounted) return;
-      importText.value = content;
-    });
-    const submit = button("import-submit", "Import", "btn primary");
-    submit.addEventListener("click", () => {
-      eb.clear();
-      confirmHost.replaceChildren();
-      const res = parseBackup(importText.value);
-      if (!res.ok) return eb.show(messageFor(res.code));
-      const yes = button("import-confirm-yes", "Yes, replace", "btn danger");
-      const no = button("import-confirm-no", "No", "btn secondary");
-      no.addEventListener("click", () => confirmHost.replaceChildren());
-      yes.addEventListener("click", () => {
-        if (sync) {
-          eb.clear();
-          void runAct(
-            { action: "replace", data: res.ledger.toJSON() },
-            yes,
-            eb,
-            () => navigate("#/"),
-          );
-          return;
-        }
-        ledger = res.ledger;
-        persist();
-        navigate("#/");
-      });
-      confirmHost.replaceChildren(
-        el("div", { t: "import-confirm", cls: "confirm" }, el("p", {}, "Replace all current data?"), yes, no),
-      );
-    });
-    const lock = sync ? button("lock-button", "Lock", "btn secondary lock") : null;
-    if (lock) {
-      lock.addEventListener("click", () => {
-        api!.clearPasscode();
-        try {
-          store.removeItem(CACHE_KEY);
-        } catch {
-          // ignore
-        }
-        showPasscodeScreen(null);
-      });
+    function closeConfirms(): void {
+      for (const c of Array.from(screen.querySelectorAll('[data-testid="backup-confirm"]'))) c.remove();
+      backupsConfirmId = null;
     }
-    return el(
+    function openConfirm(): void {
+      closeConfirms();
+      backupsConfirmId = m.id;
+      const yes = button("backup-confirm-yes", "Yes, restore", "btn small danger");
+      const no = button("backup-confirm-no", "No", "btn small secondary");
+      no.addEventListener("click", closeConfirms);
+      yes.addEventListener("click", () => {
+        eb.clear();
+        void runAct(
+          { action: "restoreBackup", id: m.id },
+          yes,
+          eb,
+          () => {
+            backupsConfirmId = null;
+            navigate("#/");
+          },
+          closeConfirms,
+        );
+      });
+      row.append(
+        el(
+          "div",
+          { t: "backup-confirm", cls: "confirm" },
+          el("p", {}, "Replace the shared ledger with this backup? You can undo it by restoring a newer one."),
+          no,
+          yes,
+        ),
+      );
+    }
+    restore.addEventListener("click", openConfirm);
+    if (backupsConfirmId === m.id) openConfirm();
+    return row;
+  }
+
+  function backupScreen(): HTMLElement {
+    if (!sync) {
+      return el(
+        "section",
+        { cls: "screen has-tabs" },
+        el("h1", {}, "Backups"),
+        el("p", { t: "backups-unavailable", cls: "empty" }, "Backups are only available in the shared app."),
+      );
+    }
+    const eb = errorBox();
+    const screen = el(
       "section",
-      { cls: "screen" },
-      backLink(),
-      el("h1", {}, "Backup"),
-      el("h2", {}, "Export"),
-      exportArea,
-      download,
-      el("h2", {}, "Import"),
-      field("Backup file", file),
-      importText,
+      { cls: "screen has-tabs" },
+      el("h1", {}, "Backups"),
+      el("p", { t: "backups-explain", cls: "hint" }, "A copy is saved after every change. The last 100 are kept."),
       eb.host,
-      submit,
-      confirmHost,
-      lock,
+    );
+    const st = backupsState;
+    if (st.status === "loading") {
+      screen.append(el("p", { t: "backups-loading", cls: "empty" }, "Loading backups..."));
+    } else if (st.status === "error") {
+      screen.append(el("div", { t: "backups-error", cls: "error", role: "alert" }, messageFor(st.code)));
+    } else if (st.list.length === 0) {
+      screen.append(el("p", { t: "backups-empty", cls: "empty" }, "No backups yet."));
+    } else {
+      for (const m of st.list) screen.append(backupRow(m, screen, eb));
+    }
+    const lock = button("lock-button", "Lock", "btn secondary lock");
+    lock.addEventListener("click", () => {
+      api!.clearPasscode();
+      try {
+        store.removeItem(CACHE_KEY);
+      } catch {
+        // ignore
+      }
+      showPasscodeScreen(null);
+    });
+    screen.append(lock);
+    return screen;
+  }
+
+  async function loadBackups(): Promise<void> {
+    const token = ++backupsToken;
+    backupsState = { status: "loading" };
+    backupsConfirmId = null;
+    const res = await api!.listBackups();
+    if (!mounted || token !== backupsToken) return;
+    if (!res.ok) {
+      if (res.code === "UNAUTHORIZED") return handleUnauthorized();
+      backupsState = { status: "error", code: res.code };
+    } else {
+      backupsState = { status: "ok", list: res.backups };
+    }
+    render();
+  }
+
+  function tabBar(route: Route): HTMLElement {
+    const tab = (testid: string, href: string, text: string, current: boolean): HTMLAnchorElement => {
+      const a = link(testid, href, text, "tab");
+      if (current) a.setAttribute("aria-current", "page");
+      return a;
+    };
+    return el(
+      "nav",
+      { t: "tab-bar", cls: "tab-bar" },
+      tab("nav-home", "#/", "Home", route.name === "dashboard"),
+      tab("nav-history", "#/history", "History", route.name === "history"),
+      tab("nav-backup", "#/backup", "Backups", route.name === "backup"),
     );
   }
 
@@ -1195,6 +1240,14 @@ export function mountApp(
     if (key !== lastKey) expanded = new Set();
     lastKey = key;
     let screen: HTMLElement;
+    const inBackups = sync && mode === "app" && corruptRaw === null && route.name === "backup";
+    if (!inBackups) {
+      if (backupsActive) backupsToken++;
+      backupsActive = false;
+    } else if (!backupsActive) {
+      backupsActive = true;
+      void loadBackups();
+    }
     if (sync && mode === "passcode") {
       screen = passcodeScreen();
     } else if (sync && mode === "loading") {
@@ -1232,8 +1285,9 @@ export function mountApp(
     }
     const banner = el("div", { t: "save-error-host" }, ...saveBanner());
     const main = el("main", { cls: "app" }, screen);
-    if (sync) root.replaceChildren(banner, el("div", { t: "sync-banner-host" }, ...syncBanner()), main);
-    else root.replaceChildren(banner, main);
+    const tabs = screen.classList.contains("has-tabs") ? [tabBar(route)] : [];
+    if (sync) root.replaceChildren(banner, el("div", { t: "sync-banner-host" }, ...syncBanner()), main, ...tabs);
+    else root.replaceChildren(banner, main, ...tabs);
   }
 
   function onHashChange(): void {

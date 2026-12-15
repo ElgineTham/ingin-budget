@@ -24,6 +24,15 @@ Relative imports inside `api/` and `server/` use `.js` extensions so they work a
 5. If you connected the database after the project was already deployed, you must redeploy
    (Deployments > the latest one > Redeploy). New environment variables only apply to new deployments.
 
+### Optional: cloud backups (a second database)
+Every change is also copied as a snapshot to a second Upstash database, which keeps the last 100. The Backups tab
+in the app lists them and can restore any one. The app works without this; you just won't have backups.
+1. In the project's **Storage** tab choose **Upstash**, then **Create**, and make a second Redis database.
+2. Connect it to this project, for all environments, and set the environment variable **prefix** to `BACKUP`.
+3. Vercel then adds `BACKUP_KV_REST_API_URL` and `BACKUP_KV_REST_API_TOKEN` (the app also accepts
+   `BACKUP_UPSTASH_REDIS_REST_URL` and `BACKUP_UPSTASH_REDIS_REST_TOKEN`).
+4. Redeploy. Until both values are set the Backups tab says backups aren't set up.
+
 ## 3. Set the passcode
 1. In the project go to **Settings > Environment Variables**.
 2. Add `APP_PASSCODE`. It must be 12 to 100 characters, using only normal keyboard characters

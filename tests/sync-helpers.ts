@@ -26,6 +26,7 @@ export class FakeApi implements Api {
   log: unknown[][] = [];
   loads: Deferred<ApiResult>[] = [];
   acts: { action: ApiAction; d: Deferred<ApiResult> }[] = [];
+  lists: Deferred<any>[] = [];
   constructor(passcode: string | null = PASS) {
     this.passcode = passcode;
   }
@@ -51,6 +52,18 @@ export class FakeApi implements Api {
     const d = deferred<ApiResult>();
     this.acts.push({ action, d });
     return d.promise;
+  }
+  listBackups(): Promise<any> {
+    this.log.push(["listBackups"]);
+    const d = deferred<any>();
+    this.lists.push(d);
+    return d.promise;
+  }
+  resolveList(r: any, i = this.lists.length - 1): void {
+    this.lists[i].resolve(r);
+  }
+  get listCount(): number {
+    return this.lists.length;
   }
   resolveLoad(r: ApiResult, i = this.loads.length - 1): void {
     this.loads[i].resolve(r);

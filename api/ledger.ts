@@ -1,6 +1,7 @@
 import { Redis } from "@upstash/redis";
 import { handleRequest } from "../server/handler.js";
 import type { LedgerStore } from "../server/handler.js";
+import { backupsFromEnv } from "../server/backup-env.js";
 import { createRedisStore } from "../server/redis-store.js";
 
 function makeStore(): LedgerStore {
@@ -17,6 +18,9 @@ function makeStore(): LedgerStore {
 
 export default {
   fetch(request: Request): Promise<Response> {
-    return handleRequest(request, { store: makeStore(), passcode: process.env.APP_PASSCODE });
+    return handleRequest(request, {
+      store: makeStore(), passcode: process.env.APP_PASSCODE,
+      backups: backupsFromEnv(process.env),
+    });
   },
 };
