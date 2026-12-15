@@ -358,6 +358,15 @@ export function mountApp(
       },
       formatSignedCents(summary.balanceCents),
     );
+    const status = el(
+      "span",
+      {
+        t: `person-status-${p.id}`,
+        cls: "status",
+        "data-sign": summary.balanceCents > 0 ? "positive" : summary.balanceCents < 0 ? "negative" : "zero",
+      },
+      summary.balanceCents > 0 ? "is owed in total" : summary.balanceCents < 0 ? "owes in total" : "all square",
+    );
     const card = el(
       "div",
       {
@@ -366,7 +375,7 @@ export function mountApp(
         "data-person": personKey(p.name),
         "data-initial": initialOf(p.name),
       },
-      el("div", { cls: "card-head" }, toggle, balance),
+      el("div", { cls: "card-head" }, toggle, balance, status),
     );
     toggle.addEventListener("click", () => {
       if (expanded.has(p.id)) expanded.delete(p.id);
@@ -418,28 +427,35 @@ export function mountApp(
 
   function dashboardScreen(): HTMLElement {
     const lg = L();
-    const screen = el("section", { cls: "screen" }, el("h1", {}, "Ingin Budget"));
+    const screen = el("section", { cls: "screen has-dock" }, el("h1", {}, "Ingin Budget"));
     for (const name of MEMBERS) {
       const p = lg.findPersonByName(name);
       if (!p) continue;
       screen.append(personCard(p));
     }
+    if (lg.listExpenses().length === 0 && lg.listSettlements().length === 0) {
+      screen.append(el("p", { t: "dashboard-hint", cls: "hint section" }, "Add your first expense to see who owes whom."));
+    }
     screen.append(
       el(
         "nav",
-        { cls: "nav" },
-        link("nav-add-expense", "#/expense/new", "Add expense", "btn primary"),
-        link("nav-record-payment", "#/payment/new", "Record payment", "btn secondary"),
-        link("nav-history", "#/history", "History", "btn secondary"),
-        link("nav-backup", "#/backup", "Backup", "btn secondary"),
+        { cls: "nav section" },
+        el(
+          "div",
+          { cls: "dock" },
+          link("nav-add-expense", "#/expense/new", "Add expense", "btn primary"),
+          link("nav-record-payment", "#/payment/new", "Record payment", "btn secondary"),
+        ),
+        link("nav-history", "#/history", "History", "btn secondary quiet"),
+        link("nav-backup", "#/backup", "Backup", "btn secondary quiet"),
       ),
     );
     if (sync) {
-      const refresh = button("sync-refresh", "Refresh", "btn secondary");
+      const refresh = button("sync-refresh", "Refresh", "btn secondary quiet");
       refresh.addEventListener("click", () => {
         void startLoad();
       });
-      screen.append(refresh);
+      screen.querySelector(".nav")!.append(refresh);
     }
     return screen;
   }
@@ -466,6 +482,11 @@ export function mountApp(
           "data-creditor": personKey(lg.getPerson(creditorId).name),
         },
         formatCents(bd.totalCents),
+      ),
+      el(
+        "p",
+        { t: "breakdown-explain", cls: "hint" },
+        `${lg.getPerson(debtorId).name}'s share of what ${lg.getPerson(creditorId).name} paid, minus payments back.`,
       ),
     );
     if (bd.items.length === 0) {
@@ -623,11 +644,28 @@ export function mountApp(
     const celine = lg.findPersonByName("Celine")!;
     const eb = errorBox();
 
-    const description = el("input", { t: "field-description", type: "text", autocomplete: "off" });
-    const amount = el("input", { t: "field-amount", type: "text", inputmode: "decimal", autocomplete: "off" });
+    const description = el("input", {
+      t: "field-description",
+      type: "text",
+      autocomplete: "off",
+      placeholder: "What was it for?",
+    });
+    const amount = el("input", {
+      t: "field-amount",
+      type: "text",
+      inputmode: "decimal",
+      autocomplete: "off",
+      placeholder: "0.00",
+    });
     const paidBy = el("select", { t: "field-paid-by" });
     const date = el("input", { t: "field-date", type: "date" });
-    const receipt = el("input", { t: "field-receipt", type: "text", autocomplete: "off" });
+    const receipt = el("input", {
+      t: "field-receipt",
+      type: "text",
+      autocomplete: "off",
+      placeholder: "Paste a link to a photo or PDF",
+    });
+    const splitHint = el("p", { t: "split-hint", cls: "hint" });
     const splitType = el("select", { t: "field-split-type" });
     for (const v of ["equal", "exact"]) splitType.append(el("option", { value: v }, v));
     const splitBox = el("div", { cls: "split-box" });
@@ -656,6 +694,79 @@ export function mountApp(
 
     let shownType: string | null = null;
     const boxes = new Map<string, HTMLInputElement>();
+    const previews = new Map<string, HTMLElement>();
+    let remaining: HTMLElement | null = null;
+
+    // Read-only helpers: patch text in place, never touch inputs.
+    function refreshPreviews(): void {
+      let out: Record<string, number> | null = null;
+      const amt = parseAmount(amount.value);
+      if (amt.ok) {
+        const parts = people.filter((p) => boxes.get(p.id)?.checked).map((p) => p.id);
+        try {
+          const copy = Ledger.fromJSON(L().toJSON());
+          out = copy.addExpense({
+            description: "x",
+            amountCents: amt.cents,
+            paidBy: paidBy.value,
+            date: "2000-01-01",
+            receiptUrl: "",
+            split: { type: "equal", participants: parts },
+          }).shares;
+        } catch {
+          out = null;
+        }
+      }
+      for (const [pid, node] of previews) {
+        node.textContent =
+          out !== null && Object.prototype.hasOwnProperty.call(out, pid) ? formatCents(out[pid]) : "";
+      }
+    }
+
+    function refreshRemaining(): void {
+      if (remaining === null) return;
+      let text = "";
+      let state = "empty";
+      const amt = parseAmount(amount.value);
+      if (amt.ok) {
+        let sum = 0;
+        let okAll = true;
+        for (const input of boxes.values()) {
+          if (input.value.trim() === "") continue;
+          const r = parseAmount(input.value);
+          if (!r.ok) {
+            okAll = false;
+            break;
+          }
+          sum += r.cents;
+        }
+        if (okAll) {
+          const diff = amt.cents - sum;
+          if (diff > 0) {
+            text = formatCents(diff) + " left to assign";
+            state = "left";
+          } else if (diff < 0) {
+            text = formatCents(-diff) + " too much";
+            state = "over";
+          } else {
+            text = "Adds up";
+            state = "ok";
+          }
+        }
+      }
+      remaining.textContent = text;
+      remaining.setAttribute("data-state", state);
+    }
+
+    function refreshHints(): void {
+      if (splitType.value === "equal") {
+        splitHint.textContent = "Tick everyone who shared it. It's split evenly.";
+        refreshPreviews();
+      } else {
+        splitHint.textContent = "Enter each person's share.";
+        refreshRemaining();
+      }
+    }
 
     function syncSplit(): void {
       for (const [pid, input] of boxes) {
@@ -667,29 +778,45 @@ export function mountApp(
     function buildSplit(): void {
       const type = splitType.value;
       boxes.clear();
+      previews.clear();
+      remaining = null;
       splitBox.replaceChildren();
       for (const p of people) {
         if (type === "equal") {
           const cb = el("input", { t: `field-participant-${p.id}`, type: "checkbox" });
           cb.checked = !!checked[p.id];
+          cb.addEventListener("change", refreshHints);
           boxes.set(p.id, cb);
-          splitBox.append(el("label", { cls: "check" }, cb, el("span", {}, p.name)));
+          const pv = el("span", { t: `share-preview-${p.id}`, cls: "share-preview" });
+          previews.set(p.id, pv);
+          splitBox.append(
+            el("label", { cls: "check", "data-person": personKey(p.name) }, cb, el("span", { cls: "check-name" }, p.name), pv),
+          );
         } else {
           const inp = el("input", {
             t: `field-share-${p.id}`,
             type: "text",
             inputmode: "decimal",
             autocomplete: "off",
+            placeholder: "0.00",
           });
           inp.value = shares[p.id] ?? "";
+          inp.addEventListener("input", refreshHints);
           onEnter(inp, () => submit);
           boxes.set(p.id, inp);
           splitBox.append(field(p.name, inp));
         }
       }
+      if (type === "exact") {
+        remaining = el("p", { t: "split-remaining", cls: "hint", "data-state": "empty" });
+        splitBox.append(remaining);
+      }
       shownType = type;
+      refreshHints();
     }
     buildSplit();
+    amount.addEventListener("input", refreshHints);
+    paidBy.addEventListener("change", refreshHints);
 
     splitType.addEventListener("change", () => {
       syncSplit();
@@ -800,7 +927,7 @@ export function mountApp(
 
     return el(
       "section",
-      { cls: "screen" },
+      { cls: "screen has-dock" },
       el("h1", {}, expenseId === null ? "Add expense" : "Edit expense"),
       field("Description", description),
       field("Amount", amount),
@@ -808,10 +935,11 @@ export function mountApp(
       field("Date", date),
       field("Receipt link (optional)", receipt),
       field("Split", splitType),
+      splitHint,
       splitBox,
       el("div", { cls: "add-person" }, newName, addPersonBtn),
       eb.host,
-      el("div", { cls: "actions" }, submit, link("form-cancel", "#/", "Cancel", "btn secondary")),
+      el("div", { cls: "actions dock" }, submit, link("form-cancel", "#/", "Cancel", "btn secondary")),
     );
   }
 
@@ -826,14 +954,38 @@ export function mountApp(
       from.append(el("option", { value: p.id }, p.name));
       to.append(el("option", { value: p.id }, p.name));
     }
-    const amount = el("input", { t: "field-amount", type: "text", inputmode: "decimal", autocomplete: "off" });
+    const amount = el("input", {
+      t: "field-amount",
+      type: "text",
+      inputmode: "decimal",
+      autocomplete: "off",
+      placeholder: "0.00",
+    });
     const date = el("input", { t: "field-date", type: "date" });
-    const note = el("input", { t: "field-note", type: "text", autocomplete: "off" });
+    const note = el("input", { t: "field-note", type: "text", autocomplete: "off", placeholder: "e.g. Venmo or cash" });
+    const hint = el("p", { t: "payment-hint", cls: "hint" });
+    function refreshHint(): void {
+      let text = "";
+      if (from.value !== to.value) {
+        try {
+          const owed = lg.amountOwed(from.value, to.value);
+          const f = lg.getPerson(from.value).name;
+          const t = lg.getPerson(to.value).name;
+          text = owed > 0 ? `${f} owes ${t} ${formatCents(owed)} right now.` : `${f} doesn't owe ${t} anything right now.`;
+        } catch {
+          text = "";
+        }
+      }
+      hint.textContent = text;
+    }
     from.value = r.from !== null && ids.has(r.from) ? r.from : lg.findPersonByName("Celine")!.id;
     to.value = r.to !== null && ids.has(r.to) ? r.to : lg.findPersonByName("Elgine")!.id;
     amount.value = r.amountCents !== null ? centsToInput(r.amountCents) : "";
     date.value = todayLocal(deps.now());
     note.value = "";
+    refreshHint();
+    from.addEventListener("change", refreshHint);
+    to.addEventListener("change", refreshHint);
 
     const submit = button("form-submit", "Save payment", "btn primary");
     onEnter(amount, () => submit);
@@ -879,15 +1031,16 @@ export function mountApp(
 
     return el(
       "section",
-      { cls: "screen" },
+      { cls: "screen has-dock" },
       el("h1", {}, "Record payment"),
       field("From", from),
       field("To", to),
+      hint,
       field("Amount", amount),
       field("Date", date),
       field("Note (optional)", note),
       eb.host,
-      el("div", { cls: "actions" }, submit, link("form-cancel", "#/", "Cancel", "btn secondary")),
+      el("div", { cls: "actions dock" }, submit, link("form-cancel", "#/", "Cancel", "btn secondary")),
     );
   }
 

@@ -94,8 +94,8 @@ History row
 ### New attributes on inputs
 - `field-amount` (expense and payment forms) and every `field-share-<id>`: `inputmode="decimal"`, `autocomplete="off"`, `placeholder="0.00"`.
 - `field-description`: `placeholder="What was it for?"`.
-- `field-receipt`: `placeholder="Link to a photo or PDF (optional)"`.
-- `field-note`: `placeholder="Optional"`.
+- `field-receipt`: `placeholder="Paste a link to a photo or PDF"`.
+- `field-note`: `placeholder="e.g. Venmo or cash"`.
 - `add-person-name`: keeps its existing placeholder (`New person`).
 
 ### New elements (exact text; ASCII apostrophes; `<Name>` means the person's name as stored)
@@ -124,7 +124,14 @@ History row
 5. **Status line:** `person-status-<id>` is 13px, Muted, one or two lines, directly under the balance; it never pushes the balance out of the card.
 6. **Share previews:** right-aligned in the participant row, 15px, tabular figures, `var(--person)` of that participant when available, otherwise Ink.
 7. **`split-remaining`:** `left` Muted, `over` Alert color, `ok` Ink with weight 600.
-8. All previous quality rules stay: 16px inputs, 44px minimum tap targets, no horizontal overflow at 320px, contrast at least 4.5:1, no shadows, gradients, uppercase or external URLs, reduced motion respected, built CSS at most 16 kB.
+8. **Round-2 fixes from screenshots and review** (all CSS unless noted):
+   - The page title (`h1`) is followed by 24px before the first content on every screen except the breakdown title, which keeps 12px to its total.
+   - Placeholders use `color: var(--muted); opacity: 1` (contrast at least 4.5:1 in both themes).
+   - `person-toggle-<id>` is at least 44px tall.
+   - Person names never break inside a word for names up to 10 characters at 320px (for example `Elgine`, `Celine`); make room by shrinking the initial circle to 28px and the card-head gaps below 360px width. Only a single word longer than the whole line may break.
+   - The dashboard dock labels stay on one line at 320px (`Record payment` must not wrap); use equal columns or a 15px label size below 360px.
+   - On the dashboard in sync mode, `sync-refresh` is a quiet text button in the same row as History and Backup (History left, Refresh centre, Backup right, all 44px tall, Ink 15px weight 500, no border); without `sync-refresh` the row has History left and Backup right. The row sits 24px below the cards (or below `dashboard-hint`).
+9. All previous quality rules stay: 16px inputs, 44px minimum tap targets, no horizontal overflow at 320px, contrast at least 4.5:1, no shadows, gradients, uppercase or external URLs, reduced motion respected, built CSS at most 16 kB.
 
 ## Acceptance Criteria
 
@@ -133,7 +140,7 @@ History row
 - AC-2: With Scenario-style data where Elgine is `-$10.00` and Celine `+$40.00` (or any negative/positive pair): Elgine's status `owes in total` (`data-sign="negative"`), Celine's `is owed in total` (`positive`); `dashboard-hint` is absent once any expense or settlement exists.
 - AC-3: `person-status-<id>` comes immediately after `person-balance-<id>` in document order, and the order of all pre-existing test-id elements on the dashboard is unchanged.
 - AC-4: `#/breakdown/p2/p1` shows `breakdown-explain` = `Celine's share of what Elgine paid, minus payments back.`, directly after `breakdown-total`.
-- AC-5: Expense form attributes: `field-amount` has `inputmode="decimal"`, `autocomplete="off"`, `placeholder="0.00"`; `field-description` placeholder `What was it for?`; `field-receipt` placeholder `Link to a photo or PDF (optional)`; in exact mode every `field-share-<id>` has `inputmode="decimal"` and `placeholder="0.00"`. Payment form: `field-amount` `inputmode="decimal"`, `field-note` placeholder `Optional`.
+- AC-5: Expense form attributes: `field-amount` has `inputmode="decimal"`, `autocomplete="off"`, `placeholder="0.00"`; `field-description` placeholder `What was it for?`; `field-receipt` placeholder `Paste a link to a photo or PDF`; in exact mode every `field-share-<id>` has `inputmode="decimal"` and `placeholder="0.00"`. Payment form: `field-amount` `inputmode="decimal"`, `field-note` placeholder `e.g. Venmo or cash`.
 - AC-6: `split-hint` reads `Tick everyone who shared it. It's split evenly.` in equal mode and `Enter each person's share.` after switching to exact (with a `change` event), and back again.
 - AC-7 (equal preview): new expense, paid by Elgine, Elgine and Celine checked: typing `45.50` (set value + `input` event) gives `share-preview-p1` `$22.75` and `share-preview-p2` `$22.75`. Amount `90.01` with Bob added and checked: Elgine `$30.01`, Celine `$30.00`, Bob `$30.00` (payer takes the extra cent). Paid by Bob with only Elgine and Celine checked and amount `10.01`: Elgine `$5.01`, Celine `$5.00`, Bob `""`.
 - AC-8 (preview updates): unchecking Celine (`change`) with only Elgine (the payer) left checked makes every preview `""`; changing `field-paid-by` to Celine (`change`) with both checked and amount `90.01` gives Celine `$45.01`, Elgine `$45.00`; an unparseable amount (`abc`, `12.345`, `""`) makes every preview `""`.
