@@ -52,6 +52,16 @@ function field(label: string, input: HTMLElement): HTMLElement {
   return el("label", { cls: "field" }, el("span", { cls: "field-label" }, label), input);
 }
 
+function personKey(name: string): "elgine" | "celine" | "other" {
+  const n = name.trim().toLowerCase();
+  return n === "elgine" ? "elgine" : n === "celine" ? "celine" : "other";
+}
+
+function initialOf(name: string): string {
+  const first = Array.from(name.trim())[0] ?? "";
+  return first.toUpperCase();
+}
+
 function idNum(id: string): number {
   const n = Number(id.replace(/^\D+/, ""));
   return Number.isFinite(n) ? n : 0;
@@ -94,6 +104,7 @@ export function mountApp(
   let mounted = true;
   let lastKey: string | null = null;
   let expanded = new Set<string>();
+  let enterId: string | null = null;
 
   // Sync-mode state.
   type Mode = "passcode" | "loading" | "load-error" | "app";
@@ -322,7 +333,7 @@ export function mountApp(
   function summaryRow(testid: string, href: string, name: string, cents: number): HTMLElement {
     return el(
       "a",
-      { t: testid, href, cls: "row" },
+      { t: testid, href, cls: "row", "data-person": personKey(name) },
       el("span", { t: "row-name", cls: "row-name" }, name),
       el("span", { t: "row-amount", cls: "row-amount" }, formatCents(cents)),
     );
@@ -343,18 +354,31 @@ export function mountApp(
         t: `person-balance-${p.id}`,
         cls: "balance " + (summary.balanceCents > 0 ? "pos" : summary.balanceCents < 0 ? "neg" : ""),
         "data-sign": summary.balanceCents > 0 ? "positive" : summary.balanceCents < 0 ? "negative" : "zero",
+        "data-len": String(Array.from(formatSignedCents(summary.balanceCents)).length),
       },
       formatSignedCents(summary.balanceCents),
     );
     const card = el(
       "div",
-      { t: `person-card-${p.id}`, cls: "card" },
+      {
+        t: `person-card-${p.id}`,
+        cls: "card",
+        "data-person": personKey(p.name),
+        "data-initial": initialOf(p.name),
+      },
       el("div", { cls: "card-head" }, toggle, balance),
     );
     toggle.addEventListener("click", () => {
       if (expanded.has(p.id)) expanded.delete(p.id);
-      else expanded.add(p.id);
-      render();
+      else {
+        expanded.add(p.id);
+        enterId = p.id;
+      }
+      try {
+        render();
+      } finally {
+        enterId = null;
+      }
     });
     if (isOpen) {
       const pay = el("div", { t: `pay-list-${p.id}`, cls: "list" }, el("h3", {}, "Pay"));
@@ -385,7 +409,9 @@ export function mountApp(
           ),
         );
       }
-      card.append(el("div", { t: `person-details-${p.id}`, cls: "details" }, pay, req));
+      const detailsAttrs: Attrs = { t: `person-details-${p.id}`, cls: "details" };
+      if (enterId === p.id) detailsAttrs["data-enter"] = "";
+      card.append(el("div", detailsAttrs, pay, req));
     }
     return card;
   }
@@ -402,7 +428,7 @@ export function mountApp(
       el(
         "nav",
         { cls: "nav" },
-        link("nav-add-expense", "#/expense/new", "Add expense", "btn"),
+        link("nav-add-expense", "#/expense/new", "Add expense", "btn primary"),
         link("nav-record-payment", "#/payment/new", "Record payment", "btn secondary"),
         link("nav-history", "#/history", "History", "btn secondary"),
         link("nav-backup", "#/backup", "Backup", "btn secondary"),
@@ -432,7 +458,15 @@ export function mountApp(
         { t: "breakdown-title" },
         `${lg.getPerson(debtorId).name} owes ${lg.getPerson(creditorId).name}`,
       ),
-      el("p", { t: "breakdown-total", cls: "big" }, formatCents(bd.totalCents)),
+      el(
+        "p",
+        {
+          t: "breakdown-total",
+          cls: "big",
+          "data-creditor": personKey(lg.getPerson(creditorId).name),
+        },
+        formatCents(bd.totalCents),
+      ),
     );
     if (bd.items.length === 0) {
       screen.append(el("p", { t: "breakdown-empty", cls: "empty" }, "No history yet"));
@@ -536,7 +570,11 @@ export function mountApp(
     });
     return el(
       "div",
-      { t: `history-row-${id}`, cls: "history-row" },
+      {
+        t: `history-row-${id}`,
+        cls: "history-row",
+        "data-person": personKey(lg.getPerson(e ? e.paidBy : s!.from).name),
+      },
       el(
         "div",
         { cls: "history-main" },
@@ -708,7 +746,7 @@ export function mountApp(
       }
     });
 
-    const submit = button("form-submit", expenseId === null ? "Save expense" : "Save changes");
+    const submit = button("form-submit", expenseId === null ? "Save expense" : "Save changes", "btn primary");
     submit.addEventListener("click", () => {
       eb.clear();
       const amt = parseAmount(amount.value);
@@ -797,7 +835,7 @@ export function mountApp(
     date.value = todayLocal(deps.now());
     note.value = "";
 
-    const submit = button("form-submit", "Save payment");
+    const submit = button("form-submit", "Save payment", "btn primary");
     onEnter(amount, () => submit);
     onEnter(note, () => submit);
     submit.addEventListener("click", () => {
@@ -884,7 +922,7 @@ export function mountApp(
       if (!mounted) return;
       importText.value = content;
     });
-    const submit = button("import-submit", "Import");
+    const submit = button("import-submit", "Import", "btn primary");
     submit.addEventListener("click", () => {
       eb.clear();
       confirmHost.replaceChildren();
@@ -950,7 +988,7 @@ export function mountApp(
       type: "password",
       autocomplete: "off",
     });
-    const submit = button("passcode-submit", "Unlock");
+    const submit = button("passcode-submit", "Unlock", "btn primary");
     onEnter(input, () => submit);
     const eb = el("div", { cls: "error-host" });
     if (passcodeError !== null) {
