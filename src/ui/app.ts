@@ -1,5 +1,7 @@
 import { Ledger, LedgerError } from "../ledger";
 import type { Expense, ExpenseInput, Person, Settlement, SplitInput } from "../ledger";
+import { CACHE_KEY, isValidPasscode } from "./api";
+import type { Api, ApiAction, ApiResult } from "./api";
 import { formatDate, todayLocal } from "./dates";
 import { messageFor } from "./messages";
 import type { MessageCode } from "./messages";
@@ -81,9 +83,11 @@ function errorBox(): ErrorBox {
 
 export function mountApp(
   root: HTMLElement,
-  deps: { store: KeyValueStore; now: () => Date },
+  deps: { store: KeyValueStore; now: () => Date; api?: Api },
 ): { unmount(): void } {
   const { store } = deps;
+  const api = deps.api;
+  const sync = api !== undefined;
   let ledger: Ledger | null = null;
   let corruptRaw: string | null = null;
   let saveFailed = false;
@@ -91,9 +95,151 @@ export function mountApp(
   let lastKey: string | null = null;
   let expanded = new Set<string>();
 
-  const initial = loadLedger(store);
-  if (initial.status === "ok") ledger = initial.ledger;
-  else corruptRaw = initial.raw;
+  // Sync-mode state.
+  type Mode = "passcode" | "loading" | "load-error" | "app";
+  let mode: Mode = "app";
+  let passcodeError: string | null = null;
+  let loadErrorCode: MessageCode = "NETWORK";
+  let currentVersion = 0;
+  let offline = false;
+  let loadInFlight = false;
+  let epoch = 0;
+
+  if (!sync) {
+    const initial = loadLedger(store);
+    if (initial.status === "ok") ledger = initial.ledger;
+    else corruptRaw = initial.raw;
+  }
+
+  function hasMembers(l: Ledger): boolean {
+    return MEMBERS.every((n) => l.findPersonByName(n) !== null);
+  }
+
+  function readCache(): { version: number; ledger: Ledger } | null {
+    try {
+      const raw = store.getItem(CACHE_KEY);
+      if (typeof raw !== "string") return null;
+      const parsed = JSON.parse(raw) as { version?: unknown; data?: unknown } | null;
+      if (parsed === null || typeof parsed !== "object" || typeof parsed.version !== "number") return null;
+      const l = Ledger.fromJSON(parsed.data);
+      if (!hasMembers(l)) return null;
+      return { version: parsed.version, ledger: l };
+    } catch {
+      return null;
+    }
+  }
+
+  // Applies a successful result if it is not older than what we hold. No rendering.
+  function applyResult(res: Extract<ApiResult, { ok: true }>): boolean {
+    if (res.version < currentVersion) return false;
+    currentVersion = res.version;
+    ledger = res.ledger;
+    offline = false;
+    try {
+      store.setItem(CACHE_KEY, JSON.stringify({ version: res.version, data: res.ledger.toJSON() }));
+    } catch {
+      // ignore cache write failures
+    }
+    updateBanner();
+    return true;
+  }
+
+  function syncBanner(): Node[] {
+    return sync && offline && mode === "app"
+      ? [el("div", { t: "sync-banner", cls: "banner", role: "alert" }, messageFor("OFFLINE"))]
+      : [];
+  }
+
+  function updateBanner(): void {
+    const host = root.querySelector('[data-testid="sync-banner-host"]');
+    if (host) host.replaceChildren(...syncBanner());
+  }
+
+  function showPasscodeScreen(error: string | null): void {
+    epoch++;
+    loadInFlight = false;
+    ledger = null;
+    currentVersion = 0;
+    offline = false;
+    mode = "passcode";
+    passcodeError = error;
+    render();
+  }
+
+  function handleUnauthorized(): void {
+    api!.clearPasscode();
+    showPasscodeScreen(messageFor("UNAUTHORIZED"));
+  }
+
+  function isFormRoute(): boolean {
+    const r = parseRoute(window.location.hash);
+    return r.name === "expense-new" || r.name === "expense-edit" || r.name === "payment-new";
+  }
+
+  async function startLoad(): Promise<void> {
+    if (loadInFlight) return;
+    loadInFlight = true;
+    const ep = epoch;
+    const res = await api!.load();
+    if (ep === epoch) loadInFlight = false;
+    if (!mounted || ep !== epoch) return;
+    if (res.ok) {
+      if (!applyResult(res)) return;
+      if (mode !== "app") {
+        mode = "app";
+        passcodeError = null;
+        render();
+      } else if (!isFormRoute()) {
+        render();
+      }
+      return;
+    }
+    if (res.code === "UNAUTHORIZED") return handleUnauthorized();
+    if (mode === "app" && ledger !== null) {
+      offline = true;
+      updateBanner();
+    } else {
+      mode = "load-error";
+      loadErrorCode = res.code;
+      render();
+    }
+  }
+
+  // Runs an api.act call for a button. Returns true when it succeeded and was applied.
+  async function runAct(
+    action: ApiAction,
+    btn: HTMLButtonElement,
+    eb: ErrorBox,
+    onOk: () => void,
+    onFail?: () => void,
+  ): Promise<void> {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const ep = epoch;
+    const res = await api!.act(action);
+    if (!mounted || ep !== epoch) return;
+    if (res.ok) {
+      applyResult(res);
+      btn.disabled = false;
+      onOk();
+      return;
+    }
+    if (res.code === "UNAUTHORIZED") return handleUnauthorized();
+    btn.disabled = false;
+    if (onFail) onFail();
+    eb.show(messageFor(res.code === "NETWORK" ? "NETWORK_ACTION" : res.code));
+  }
+
+  function onEnter(input: HTMLElement, btn: () => HTMLButtonElement): void {
+    input.setAttribute("enterkeyhint", "go");
+    input.addEventListener("keydown", (ev) => {
+      const e = ev as KeyboardEvent;
+      if (e.key !== "Enter" || e.isComposing === true) return;
+      e.preventDefault();
+      const b = btn();
+      if (!b.disabled) b.click();
+    });
+  }
 
   function L(): Ledger {
     return ledger as Ledger;
@@ -196,6 +342,7 @@ export function mountApp(
       {
         t: `person-balance-${p.id}`,
         cls: "balance " + (summary.balanceCents > 0 ? "pos" : summary.balanceCents < 0 ? "neg" : ""),
+        "data-sign": summary.balanceCents > 0 ? "positive" : summary.balanceCents < 0 ? "negative" : "zero",
       },
       formatSignedCents(summary.balanceCents),
     );
@@ -256,11 +403,18 @@ export function mountApp(
         "nav",
         { cls: "nav" },
         link("nav-add-expense", "#/expense/new", "Add expense", "btn"),
-        link("nav-record-payment", "#/payment/new", "Record payment", "btn"),
+        link("nav-record-payment", "#/payment/new", "Record payment", "btn secondary"),
         link("nav-history", "#/history", "History", "btn secondary"),
         link("nav-backup", "#/backup", "Backup", "btn secondary"),
       ),
     );
+    if (sync) {
+      const refresh = button("sync-refresh", "Refresh", "btn secondary");
+      refresh.addEventListener("click", () => {
+        void startLoad();
+      });
+      screen.append(refresh);
+    }
     return screen;
   }
 
@@ -327,7 +481,7 @@ export function mountApp(
           "breakdown-pay-link",
           `#/payment/new?from=${debtorId}&to=${creditorId}&amount=${bd.totalCents}`,
           "Record a payment",
-          "btn",
+          "btn secondary",
         ),
       );
     }
@@ -353,6 +507,16 @@ export function mountApp(
       no.addEventListener("click", () => confirmHost.replaceChildren());
       yes.addEventListener("click", () => {
         eb.clear();
+        if (sync) {
+          void runAct(
+            e ? { action: "deleteExpense", id } : { action: "deleteSettlement", id },
+            yes,
+            eb,
+            () => render(),
+            () => confirmHost.replaceChildren(),
+          );
+          return;
+        }
         try {
           if (e) L().deleteExpense(id);
           else L().deleteSettlement(id);
@@ -480,6 +644,7 @@ export function mountApp(
             autocomplete: "off",
           });
           inp.value = shares[p.id] ?? "";
+          onEnter(inp, () => submit);
           boxes.set(p.id, inp);
           splitBox.append(field(p.name, inp));
         }
@@ -500,9 +665,33 @@ export function mountApp(
       placeholder: "New person",
     });
     const addPersonBtn = button("add-person-submit", "Add person", "btn small secondary");
+    onEnter(newName, () => addPersonBtn);
+    onEnter(description, () => submit);
+    onEnter(amount, () => submit);
+    onEnter(receipt, () => submit);
     addPersonBtn.addEventListener("click", () => {
       eb.clear();
       syncSplit();
+      if (sync) {
+        const typed = newName.value;
+        void runAct(
+          { action: "addPerson", name: typed },
+          addPersonBtn,
+          eb,
+          () => {
+            people = L().listPeople();
+            const known = new Set(Array.from(paidBy.options).map((o) => o.value));
+            for (const p of people) {
+              if (!(p.id in checked)) checked[p.id] = false;
+              if (!(p.id in shares)) shares[p.id] = "";
+              if (!known.has(p.id)) paidBy.append(el("option", { value: p.id }, p.name));
+            }
+            buildSplit();
+            newName.value = "";
+          },
+        );
+        return;
+      }
       try {
         const p = L().addPerson(newName.value);
         persist();
@@ -548,6 +737,17 @@ export function mountApp(
         receiptUrl: receipt.value,
         split,
       };
+      if (sync) {
+        void runAct(
+          expenseId === null
+            ? { action: "addExpense", input }
+            : { action: "updateExpense", id: expenseId, input },
+          submit,
+          eb,
+          () => navigate(expenseId === null ? "#/" : "#/history"),
+        );
+        return;
+      }
       try {
         if (expenseId === null) L().addExpense(input);
         else L().updateExpense(expenseId, input);
@@ -598,10 +798,30 @@ export function mountApp(
     note.value = "";
 
     const submit = button("form-submit", "Save payment");
+    onEnter(amount, () => submit);
+    onEnter(note, () => submit);
     submit.addEventListener("click", () => {
       eb.clear();
       const amt = parseAmount(amount.value);
       if (!amt.ok) return eb.show(messageFor(amt.code));
+      if (sync) {
+        void runAct(
+          {
+            action: "addSettlement",
+            input: {
+              from: from.value,
+              to: to.value,
+              amountCents: amt.cents,
+              date: date.value,
+              note: note.value,
+            },
+          },
+          submit,
+          eb,
+          () => navigate("#/"),
+        );
+        return;
+      }
       try {
         L().addSettlement({
           from: from.value,
@@ -643,7 +863,7 @@ export function mountApp(
       "a",
       {
         t: "export-download",
-        cls: "btn",
+        cls: "btn secondary",
         download: exportFilename(deps.now()),
         href: "data:application/json;charset=utf-8," + encodeURIComponent(text),
       },
@@ -674,6 +894,16 @@ export function mountApp(
       const no = button("import-confirm-no", "No", "btn secondary");
       no.addEventListener("click", () => confirmHost.replaceChildren());
       yes.addEventListener("click", () => {
+        if (sync) {
+          eb.clear();
+          void runAct(
+            { action: "replace", data: res.ledger.toJSON() },
+            yes,
+            eb,
+            () => navigate("#/"),
+          );
+          return;
+        }
         ledger = res.ledger;
         persist();
         navigate("#/");
@@ -682,6 +912,18 @@ export function mountApp(
         el("div", { t: "import-confirm", cls: "confirm" }, el("p", {}, "Replace all current data?"), yes, no),
       );
     });
+    const lock = sync ? button("lock-button", "Lock", "btn secondary lock") : null;
+    if (lock) {
+      lock.addEventListener("click", () => {
+        api!.clearPasscode();
+        try {
+          store.removeItem(CACHE_KEY);
+        } catch {
+          // ignore
+        }
+        showPasscodeScreen(null);
+      });
+    }
     return el(
       "section",
       { cls: "screen" },
@@ -696,6 +938,60 @@ export function mountApp(
       eb.host,
       submit,
       confirmHost,
+      lock,
+    );
+  }
+
+  // ---------- sync screens
+
+  function passcodeScreen(): HTMLElement {
+    const input = el("input", {
+      t: "passcode-input",
+      type: "password",
+      autocomplete: "off",
+    });
+    const submit = button("passcode-submit", "Unlock");
+    onEnter(input, () => submit);
+    const eb = el("div", { cls: "error-host" });
+    if (passcodeError !== null) {
+      eb.append(el("div", { t: "passcode-error", cls: "error", role: "alert" }, passcodeError));
+    }
+    submit.addEventListener("click", () => {
+      if (submit.disabled) return;
+      const value = input.value;
+      if (!isValidPasscode(value)) {
+        eb.replaceChildren(
+          el("div", { t: "passcode-error", cls: "error", role: "alert" }, messageFor("UNAUTHORIZED")),
+        );
+        return;
+      }
+      api!.setPasscode(value);
+      void startLoad();
+    });
+    return el(
+      "section",
+      { t: "passcode-screen", cls: "screen" },
+      el("h1", {}, "Ingin Budget"),
+      field("Passcode", input),
+      eb,
+      submit,
+    );
+  }
+
+  function loadingScreen(): HTMLElement {
+    return el("section", { cls: "screen" }, el("p", { t: "loading" }, "Loading..."));
+  }
+
+  function loadErrorScreen(): HTMLElement {
+    const retry = button("load-retry", "Try again", "btn secondary");
+    retry.addEventListener("click", () => {
+      void startLoad();
+    });
+    return el(
+      "section",
+      { cls: "screen" },
+      el("p", { t: "load-error", cls: "error" }, messageFor(loadErrorCode)),
+      retry,
     );
   }
 
@@ -708,7 +1004,13 @@ export function mountApp(
     if (key !== lastKey) expanded = new Set();
     lastKey = key;
     let screen: HTMLElement;
-    if (corruptRaw !== null) {
+    if (sync && mode === "passcode") {
+      screen = passcodeScreen();
+    } else if (sync && mode === "loading") {
+      screen = loadingScreen();
+    } else if (sync && mode === "load-error") {
+      screen = loadErrorScreen();
+    } else if (corruptRaw !== null) {
       screen = corruptScreen();
     } else {
       switch (route.name) {
@@ -738,11 +1040,14 @@ export function mountApp(
       }
     }
     const banner = el("div", { t: "save-error-host" }, ...saveBanner());
-    root.replaceChildren(banner, el("main", { cls: "app" }, screen));
+    const main = el("main", { cls: "app" }, screen);
+    if (sync) root.replaceChildren(banner, el("div", { t: "sync-banner-host" }, ...syncBanner()), main);
+    else root.replaceChildren(banner, main);
   }
 
   function onHashChange(): void {
     if (!mounted) return;
+    if (sync && mode !== "app") return;
     if (corruptRaw === null) {
       const route = parseRoute(window.location.hash);
       const formRoute =
@@ -756,13 +1061,38 @@ export function mountApp(
     render();
   }
 
+  function onVisibility(): void {
+    if (!mounted || mode === "passcode") return;
+    if (document.visibilityState === "visible") void startLoad();
+  }
+
   window.addEventListener("hashchange", onHashChange);
-  render();
+  if (sync) {
+    document.addEventListener("visibilitychange", onVisibility);
+    if (!api!.hasPasscode()) {
+      mode = "passcode";
+      render();
+    } else {
+      const cached = readCache();
+      if (cached) {
+        ledger = cached.ledger;
+        currentVersion = cached.version;
+        mode = "app";
+      } else {
+        mode = "loading";
+      }
+      render();
+      void startLoad();
+    }
+  } else {
+    render();
+  }
 
   return {
     unmount() {
       mounted = false;
       window.removeEventListener("hashchange", onHashChange);
+      document.removeEventListener("visibilitychange", onVisibility);
       root.replaceChildren();
     },
   };

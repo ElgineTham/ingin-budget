@@ -6,7 +6,12 @@ export type MessageCode =
   | AmountErrorCode
   | "INVALID_JSON"
   | "MISSING_MEMBERS"
-  | "SAVE_FAILED";
+  | "SAVE_FAILED"
+  | "UNAUTHORIZED"
+  | "NETWORK"
+  | "NETWORK_ACTION"
+  | "SERVER_ERROR"
+  | "OFFLINE";
 
 const MESSAGES: Record<MessageCode, string> = {
   INVALID_NAME: "Name must be 1-50 characters.",
@@ -26,6 +31,11 @@ const MESSAGES: Record<MessageCode, string> = {
   INVALID_JSON: "That backup isn't valid.",
   MISSING_MEMBERS: "Backup must include Elgine and Celine.",
   SAVE_FAILED: "Couldn't save on this device. Export a backup now.",
+  UNAUTHORIZED: "Wrong passcode.",
+  NETWORK: "Can't reach the server. Check your connection.",
+  NETWORK_ACTION: "Can't reach the server. It may not have saved, so check History before trying again.",
+  SERVER_ERROR: "Something went wrong on the server. Try again.",
+  OFFLINE: "Offline. Showing last synced data.",
   EMPTY: "Enter an amount.",
   INVALID_FORMAT: "Enter an amount like 12.50.",
   TOO_MANY_DECIMALS: "Use at most 2 decimal places.",
