@@ -14,6 +14,7 @@ export interface RefExpenseInput {
   date: string;
   split: RefSplit;
   receiptUrl?: string | null;
+  note?: string | null;
 }
 
 export interface RefExpense {
@@ -27,6 +28,7 @@ export interface RefExpense {
   participants: string[]; // array order for equal splits; key order for exact
   shares: Record<string, number>;
   receiptUrl: string | null;
+  note: string | null;
 }
 
 export interface RefSettlement {
@@ -56,6 +58,7 @@ export type RefItem =
       expenseAmountCents: number;
       shareCents: number;
       receiptUrl: string | null;
+      note: string | null;
     }
   | { kind: "settlement"; settlementId: string; date: string; amountCents: number; note: string | null };
 
@@ -151,6 +154,7 @@ export class RefModel {
       participants: input.split.type === "equal" ? input.split.participants.slice() : Object.keys(input.split.shares),
       shares,
       receiptUrl: trimReceipt(input.receiptUrl),
+      note: input.note ?? null,
     };
   }
 
@@ -244,6 +248,7 @@ export class RefModel {
             expenseAmountCents: e.amount,
             shareCents: e.shares[d],
             receiptUrl: e.receiptUrl,
+            note: e.note,
           },
         });
     }

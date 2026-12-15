@@ -7,6 +7,7 @@
   --elgine: #3B5BDB;
   --celine: #C2255C;
   --other: #5B6075;
+  --payment: #0F7B5F;
   --alert: #B42318;
   --alert-tint: #FDECEC;
   --person: var(--other);
@@ -28,6 +29,7 @@
     --elgine: #8EA6FF;
     --celine: #FF8FB1;
     --other: #A3A7BD;
+    --payment: #5DD6A8;
     --alert: #FF8A80;
     --alert-tint: #3A1E22;
   }
@@ -383,10 +385,25 @@ p { margin: 0; }
 .item-date { grid-column: 1; grid-row: 1; }
 .item-label { grid-column: 1; grid-row: 2; }
 .item-amount { grid-column: 2; grid-row: 1 / span 2; }
-.item-detail { grid-column: 1 / -1; grid-row: 3; font-size: 13px; color: var(--muted); }
+.item-note, .row-note {
+  min-width: 0;
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  max-height: calc(14px * 1.45 * 3);
+}
+.item-note { grid-column: 1 / -1; grid-row: 3; margin-bottom: 4px; }
+.item-detail { grid-column: 1 / -1; grid-row: 4; font-size: 13px; color: var(--muted); }
 .item-receipt {
   grid-column: 1 / -1;
-  grid-row: 4;
+  grid-row: 5;
   justify-self: start;
   position: relative;
   display: inline-flex;
@@ -402,7 +419,7 @@ p { margin: 0; }
   background: none;
 }
 .item-receipt::before { content: ""; position: absolute; inset: -9px -4px; }
-.item.settlement .item-amount { color: var(--person); }
+.item.settlement .item-amount { color: var(--payment); }
 [data-testid="breakdown-pay-link"] { width: 100%; }
 
 /* History */
@@ -412,10 +429,13 @@ p { margin: 0; }
   padding: 0 0 0 12px;
   border-left: 3px solid var(--person);
 }
+[data-kind="payment"] { border-left-color: var(--payment); }
+[data-kind="payment"] .row-amount { color: var(--payment); }
 .history-row + .history-row { margin-top: 12px; }
 .history-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
 .history-main .row-date { grid-column: 1; grid-row: 1; }
 .history-main .row-label { grid-column: 1; grid-row: 2; }
+.history-main .row-note { grid-column: 1; grid-row: 3; }
 .history-main .row-amount {
   grid-column: 2;
   grid-row: 1 / span 2;

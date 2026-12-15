@@ -29,7 +29,7 @@ Builds on all earlier specs in `specs/`; they stay valid except where this spec 
 
 #### Expense form (new and edit)
 - A new `field-note` input (`<input type="text">`) on the expense form, directly after the `field-receipt` field and before `field-split-type`. Label `Note (optional)`, placeholder `e.g. Paid with the joint card`, `autocomplete="off"`, `enterkeyhint` the same as the other text inputs on that form, Enter submits like the other inputs.
-- It is sent as `note` in the `ExpenseInput` exactly as typed (the ledger trims). An empty field sends `null` or `""`; both store `null`.
+- When the field's value is exactly `""`, the `ExpenseInput` has **no `note` key at all** (so the input, including the sync `act` input, is identical to what it was before this spec). Otherwise it is sent as `note` exactly as typed (the ledger trims; whitespace-only stores `null`).
 - On edit (`#/expense/<id>/edit`) it is prefilled with the stored note (`""` when `null`).
 - A note longer than 200 characters after trim shows `form-error` with `messageFor("INVALID_NOTE")` (`Note must be at most 200 characters.`) and saves nothing, in local and sync mode.
 
@@ -46,7 +46,7 @@ Builds on all earlier specs in `specs/`; they stay valid except where this spec 
 - **Supersedes** the person color on payment rows: a History row with `data-kind="payment"` uses `--payment` for its left bar and for its `row-amount` text, regardless of who paid. Expense rows keep the payer's person color.
 - Breakdown settlement items use `--payment` for any accent that currently uses a person color, and for their amount text.
 - `row-note` and `item-note`: 14px, Muted, at most 3 lines shown and then cut off with an ellipsis (`-webkit-line-clamp: 3` plus a fallback max-height); long words break so there's no horizontal overflow.
-- Spacing (the `specs/ui-clarity.md` system): the note sits 4px below the label, and the row's actions stay 12px below the last text.
+- Spacing (the `specs/ui-clarity.md` system): the note sits 4px below the label, and the row's actions stay 12px below the last text. In the breakdown, an expense `item-note` also has 4px before the `item-detail` line below it.
 
 ## Acceptance Criteria
 

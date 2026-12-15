@@ -499,6 +499,9 @@ export function mountApp(
           el("span", { t: "item-amount", cls: "item-amount" }, formatCents(it.shareCents)),
           el("span", { t: "item-detail", cls: "item-detail" }, "Share of " + formatCents(it.expenseAmountCents)),
         );
+        if (it.note !== null) {
+          item.append(el("span", { t: "item-note", cls: "item-note" }, it.note));
+        }
         if (it.receiptUrl !== null) {
           item.append(
             el(
@@ -523,7 +526,7 @@ export function mountApp(
           el("span", { t: "item-label", cls: "item-label" }, "Payment"),
           el("span", { t: "item-amount", cls: "item-amount" }, "-" + formatCents(it.amountCents)),
         );
-        if (it.note !== null) item.append(el("span", { t: "item-note", cls: "item-detail" }, it.note));
+        if (it.note !== null) item.append(el("span", { t: "item-note", cls: "item-note" }, it.note));
         screen.append(item);
       }
     }
@@ -548,6 +551,7 @@ export function mountApp(
       ? e.description
       : `Payment: ${lg.getPerson(s!.from).name} → ${lg.getPerson(s!.to).name}`;
     const cents = (e ?? s)!.amountCents;
+    const rowNote = (e ?? s)!.note;
     const actions = el("div", { cls: "row-actions" });
     if (e) actions.append(link(`history-edit-${id}`, `#/expense/${id}/edit`, "Edit", "btn small secondary"));
     const del = button(`history-delete-${id}`, "Delete", "btn small danger");
@@ -591,6 +595,7 @@ export function mountApp(
       {
         t: `history-row-${id}`,
         cls: "history-row",
+        "data-kind": e ? "expense" : "payment",
         "data-person": personKey(lg.getPerson(e ? e.paidBy : s!.from).name),
       },
       el(
@@ -598,6 +603,7 @@ export function mountApp(
         { cls: "history-main" },
         el("span", { t: "row-date", cls: "row-date" }, formatDate(date)),
         el("span", { t: "row-label", cls: "row-label" }, label),
+        ...(rowNote !== null ? [el("span", { t: "row-note", cls: "row-note" }, rowNote)] : []),
         el("span", { t: "row-amount", cls: "row-amount" }, formatCents(cents)),
       ),
       actions,
@@ -662,6 +668,12 @@ export function mountApp(
       autocomplete: "off",
       placeholder: "Paste a link to a photo or PDF",
     });
+    const note = el("input", {
+      t: "field-note",
+      type: "text",
+      autocomplete: "off",
+      placeholder: "e.g. Paid with the joint card",
+    });
     const splitHint = el("p", { t: "split-hint", cls: "hint" });
     const splitType = el("select", { t: "field-split-type" });
     for (const v of ["equal", "exact"]) splitType.append(el("option", { value: v }, v));
@@ -677,6 +689,7 @@ export function mountApp(
     description.value = existing ? existing.description : "";
     amount.value = existing ? centsToInput(existing.amountCents) : "";
     date.value = existing ? existing.date : todayLocal(deps.now());
+    note.value = existing && existing.note !== null ? existing.note : "";
     receipt.value = existing && existing.receiptUrl !== null ? existing.receiptUrl : "";
     for (const p of people) paidBy.append(el("option", { value: p.id }, p.name));
     paidBy.value = existing ? existing.paidBy : elgine.id;
@@ -831,6 +844,7 @@ export function mountApp(
     onEnter(description, () => submit);
     onEnter(amount, () => submit);
     onEnter(receipt, () => submit);
+    onEnter(note, () => submit);
     addPersonBtn.addEventListener("click", () => {
       eb.clear();
       syncSplit();
@@ -897,6 +911,7 @@ export function mountApp(
         paidBy: paidBy.value,
         date: date.value,
         receiptUrl: receipt.value,
+        ...(note.value === "" ? {} : { note: note.value }),
         split,
       };
       if (sync) {
@@ -931,6 +946,7 @@ export function mountApp(
       field("Paid by", paidBy),
       field("Date", date),
       field("Receipt link (optional)", receipt),
+      field("Note (optional)", note),
       field("Split", splitType),
       splitHint,
       splitBox,

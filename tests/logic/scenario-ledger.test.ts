@@ -11,6 +11,7 @@ const exp = (id: string, date: string, description: string, amt: number, share: 
   expenseAmountCents: amt,
   shareCents: share,
   receiptUrl,
+  note: null,
 });
 
 function codeOf(fn: () => unknown): string {

@@ -86,6 +86,7 @@ describe("correct behavior", () => {
       splitType: "equal",
       shares: { p1: 3000, p2: 3000, p3: 3000 },
       receiptUrl: null,
+      note: null,
     });
     expect(L.amountOwed("p2", "p1")).toBe(3000);
     expect(L.amountOwed("p3", "p1")).toBe(3000);
@@ -268,6 +269,7 @@ describe("correct behavior", () => {
           expenseAmountCents: 5000,
           shareCents: 5000,
           receiptUrl: null,
+          note: null,
         },
         {
           kind: "expense",
@@ -277,6 +279,7 @@ describe("correct behavior", () => {
           expenseAmountCents: 9000,
           shareCents: 3000,
           receiptUrl: "https://example.com/r1",
+          note: null,
         },
         { kind: "settlement", settlementId: "s1", date: "2024-03-10", amountCents: 2000, note: "venmo" },
       ],
@@ -296,6 +299,7 @@ describe("correct behavior", () => {
         expenseAmountCents: 9000,
         shareCents: 3000,
         receiptUrl: "https://example.com/r1",
+        note: null,
       },
     ]);
     expect(L.getBreakdown("p1", "p2")).toEqual({

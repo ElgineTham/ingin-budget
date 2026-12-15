@@ -29,6 +29,7 @@ export interface ExpenseInput {
   date: string;
   split: SplitInput;
   receiptUrl?: string | null;
+  note?: string | null;
 }
 
 export interface Expense {
@@ -40,6 +41,7 @@ export interface Expense {
   splitType: "equal" | "exact";
   shares: Record<string, number>;
   receiptUrl: string | null;
+  note: string | null;
 }
 
 export interface SettlementInput {
@@ -66,7 +68,8 @@ export interface Summary {
 
 export type BreakdownItem =
   | { kind: "expense"; expenseId: string; date: string; description: string;
-      expenseAmountCents: number; shareCents: number; receiptUrl: string | null }
+      expenseAmountCents: number; shareCents: number; receiptUrl: string | null;
+      note: string | null }
   | { kind: "settlement"; settlementId: string; date: string;
       amountCents: number; note: string | null };
 
@@ -260,6 +263,7 @@ function copyExpense(e: Expense): Expense {
     splitType: e.splitType,
     shares: { ...e.shares },
     receiptUrl: e.receiptUrl,
+    note: e.note,
   };
 }
 
@@ -315,7 +319,8 @@ export class Ledger {
 
   addExpense(input: ExpenseInput): Expense {
     const n = normExpense(input, this.peopleById);
-    const stored: StoredExpense = { id: "e" + this.nextExpense, ...n, seq: this.nextSeq };
+    const note = normNote(isObj(input) ? input.note : undefined);
+    const stored: StoredExpense = { id: "e" + this.nextExpense, ...n, note, seq: this.nextSeq };
     this.nextExpense++;
     this.nextSeq++;
     this.expenses.push(stored);
@@ -327,10 +332,11 @@ export class Ledger {
     if (idx < 0) fail("UNKNOWN_EXPENSE");
     const n = normExpense(input, this.peopleById);
     const old = this.expenses[idx];
-    const stored: StoredExpense = { id: old.id, ...n, seq: old.seq };
+    const stored: StoredExpense = { id: old.id, ...n, note: null, seq: old.seq };
     const hypo = this.expenses.slice();
     hypo[idx] = stored;
     if (hasNegative(computeOwed(hypo, this.settlements))) fail("OVERPAYMENT");
+    stored.note = normNote(isObj(input) ? input.note : undefined);
     this.expenses[idx] = stored;
     return copyExpense(stored);
   }
@@ -453,7 +459,7 @@ export class Ledger {
           item: {
             kind: "expense", expenseId: e.id, date: e.date, description: e.description,
             expenseAmountCents: e.amountCents, shareCents: e.shares[debtorId],
-            receiptUrl: e.receiptUrl,
+            receiptUrl: e.receiptUrl, note: e.note,
           },
         });
       }
@@ -568,6 +574,7 @@ export class Ledger {
       const split: SplitInput = r.splitType === "equal"
         ? { type: "equal", participants: Object.keys(sh) }
         : { type: "exact", shares: sh as Record<string, number> };
+      const note = normNote(r.note);
       const norm = normExpense(
         {
           description: r.description, amountCents: r.amountCents, paidBy: r.paidBy,
@@ -577,10 +584,11 @@ export class Ledger {
       );
       if (
         norm.description !== r.description || norm.date !== r.date ||
-        norm.receiptUrl !== r.receiptUrl || norm.splitType !== r.splitType
+        norm.receiptUrl !== r.receiptUrl || norm.splitType !== r.splitType ||
+        note !== (r.note === undefined ? null : r.note)
       ) bad();
       for (const k of Object.keys(norm.shares)) if (norm.shares[k] !== sh[k]) bad();
-      L.expenses.push({ id: r.id as string, ...norm, seq });
+      L.expenses.push({ id: r.id as string, ...norm, note, seq });
     }
 
     last = 0;

@@ -272,6 +272,7 @@ function expectedExpense(e: RefModel["expenses"][number]) {
     splitType: e.splitType,
     shares: e.shares,
     receiptUrl: e.receiptUrl,
+    note: e.note,
   };
 }
 
