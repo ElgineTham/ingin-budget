@@ -171,7 +171,7 @@ describe("routes", () => {
     for (const h of ["", "#", "#/"]) expect(parseRoute(h), h).toEqual({ name: "dashboard" });
   });
   it("AC-8 simple routes", () => {
-    expect(parseRoute("#/breakdown/p2/p1")).toEqual({ name: "breakdown", debtorId: "p2", creditorId: "p1" });
+    expect(parseRoute("#/breakdown/p2/p1")).toEqual({ name: "breakdown", debtorId: "p2", creditorId: "p1", viewerId: null });
     expect(parseRoute("#/history")).toEqual({ name: "history" });
     expect(parseRoute("#/expense/new")).toEqual({ name: "expense-new" });
     expect(parseRoute("#/expense/e3/edit")).toEqual({ name: "expense-edit", expenseId: "e3" });
@@ -234,7 +234,7 @@ describe("routes", () => {
       expect(() => parseRoute(h), h).not.toThrow();
       expect(typeof parseRoute(h).name).toBe("string");
     }
-    expect(parseRoute("#/breakdown/zzz/yyy")).toEqual({ name: "breakdown", debtorId: "zzz", creditorId: "yyy" });
+    expect(parseRoute("#/breakdown/zzz/yyy")).toEqual({ name: "breakdown", debtorId: "zzz", creditorId: "yyy", viewerId: null });
   });
 });
 

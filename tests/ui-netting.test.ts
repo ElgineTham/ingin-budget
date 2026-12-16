@@ -181,7 +181,7 @@ describe("breakdown screen", () => {
     expect(q("breakdown-pay-link")).toBeNull();
     expect(q("breakdown-empty")).toBeNull();
     expect(ids("breakdown-item-")).toEqual(["breakdown-item-e1", "breakdown-item-e2", "breakdown-item-s1"]);
-    expect(rowText("breakdown-item-s1", "item-label")).toBe("Payment");
+    expect(rowText("breakdown-item-s1", "item-label")).toBe("Payment from Celine");
     expect(rowText("breakdown-item-s1", "item-amount")).toBe("+$20.00");
     expect(attr("breakdown-item-s1", "data-effect")).toBe("minus");
   });
@@ -206,7 +206,7 @@ describe("breakdown screen", () => {
     go("#/breakdown/p2/p1");
     expect(text("breakdown-total")).toBe("$15.00");
     expect(rowText("breakdown-item-s1", "item-amount")).toBe("+$5.00");
-    expect(rowText("breakdown-item-s1", "item-label")).toBe("Payment");
+    expect(rowText("breakdown-item-s1", "item-label")).toBe("Payment from Celine");
     expect(q("breakdown-settled")).toBeNull();
     expect(attr("breakdown-pay-link", "href")).toBe("#/payment/new?from=p2&to=p1&amount=1500");
   });

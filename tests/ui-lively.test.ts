@@ -143,8 +143,8 @@ describe("AC-3 pay/request rows", () => {
     expect(q("request-row-p1-p2")).toBeNull();
     expect(rowText("request-row-p1-p3", "row-name")).toBe("Bob");
     expect(rowText("request-row-p1-p3", "row-amount")).toBe("$30.00");
-    expect(attr("pay-row-p1-p2", "href")).toBe("#/breakdown/p1/p2");
-    expect(attr("request-row-p1-p3", "href")).toBe("#/breakdown/p3/p1");
+    expect(attr("pay-row-p1-p2", "href")).toBe("#/breakdown/p1/p2?as=p1");
+    expect(attr("request-row-p1-p3", "href")).toBe("#/breakdown/p3/p1?as=p1");
   });
 });
 

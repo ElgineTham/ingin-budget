@@ -1,6 +1,6 @@
 export type Route =
   | { name: "dashboard" }
-  | { name: "breakdown"; debtorId: string; creditorId: string }
+  | { name: "breakdown"; debtorId: string; creditorId: string; viewerId: string | null }
   | { name: "history" }
   | { name: "expense-new" }
   | { name: "expense-edit"; expenseId: string }
@@ -45,7 +45,7 @@ export function parseRoute(hash: string): Route {
     }
     return { name: "payment-new", from, to, amountCents };
   }
-  if (query !== null) return { name: "not-found" };
+  if (query !== null && !(parts.length === 3 && parts[0] === "breakdown")) return { name: "not-found" };
 
   if (path === "history") return { name: "history" };
   if (path === "backup") return { name: "backup" };
@@ -54,7 +54,20 @@ export function parseRoute(hash: string): Route {
     return { name: "expense-edit", expenseId: parts[1] };
   }
   if (parts.length === 3 && parts[0] === "breakdown" && parts[1] !== "" && parts[2] !== "") {
-    return { name: "breakdown", debtorId: parts[1], creditorId: parts[2] };
+    let viewerId: string | null = null;
+    if (query) {
+      for (const pair of query.split("&")) {
+        const ei = pair.indexOf("=");
+        if (ei < 0) continue;
+        if (pair.slice(0, ei) !== "as") continue;
+        const v = safeDecode(pair.slice(ei + 1));
+        if (v !== "") {
+          viewerId = v;
+          break;
+        }
+      }
+    }
+    return { name: "breakdown", debtorId: parts[1], creditorId: parts[2], viewerId };
   }
   return { name: "not-found" };
 }

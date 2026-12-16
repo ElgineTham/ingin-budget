@@ -54,11 +54,6 @@ function initialOf(name: string): string {
   return first.toUpperCase();
 }
 
-function idNum(id: string): number {
-  const n = Number(id.replace(/^\D+/, ""));
-  return Number.isFinite(n) ? n : 0;
-}
-
 function errorCode(err: unknown): MessageCode | null {
   if (err instanceof LedgerError) return err.code;
   return null;
@@ -400,7 +395,7 @@ export function mountApp(
         pay.append(
           summaryRow(
             `pay-row-${p.id}-${row.personId}`,
-            `#/breakdown/${p.id}/${row.personId}`,
+            `#/breakdown/${p.id}/${row.personId}?as=${p.id}`,
             lg.getPerson(row.personId).name,
             row.amountCents,
           ),
@@ -414,7 +409,7 @@ export function mountApp(
         req.append(
           summaryRow(
             `request-row-${p.id}-${row.personId}`,
-            `#/breakdown/${row.personId}/${p.id}`,
+            `#/breakdown/${row.personId}/${p.id}?as=${p.id}`,
             lg.getPerson(row.personId).name,
             row.amountCents,
           ),
@@ -457,7 +452,7 @@ export function mountApp(
     return screen;
   }
 
-  function breakdownScreen(debtorId: string, creditorId: string): HTMLElement {
+  function breakdownScreen(debtorId: string, creditorId: string, viewerId: string | null): HTMLElement {
     const lg = L();
     const ids = new Set(lg.listPeople().map((p) => p.id));
     if (debtorId === creditorId || !ids.has(debtorId) || !ids.has(creditorId)) return notFoundScreen();
@@ -468,6 +463,9 @@ export function mountApp(
     }
     const dName = lg.getPerson(debtorId).name;
     const cName = lg.getPerson(creditorId).name;
+    const vId = viewerId === debtorId || viewerId === creditorId ? viewerId : debtorId;
+    const vName = vId === debtorId ? dName : cName;
+    const oName = vId === debtorId ? cName : dName;
     const screen = el(
       "section",
       { cls: "screen" },
@@ -489,7 +487,7 @@ export function mountApp(
       el(
         "p",
         { t: "breakdown-explain", cls: "hint" },
-        `Plus is in ${dName}'s favor, minus is in ${cName}'s favor. Together they make what ${dName} owes.`,
+        `Plus is in ${vName}'s favor, minus is in ${oName}'s favor. Together they make what ${vName} ${vId === debtorId ? "owes" : "is owed"}.`,
       ),
     );
     if (bd.totalCents === 0 && bd.items.length > 0) {
@@ -500,7 +498,7 @@ export function mountApp(
     }
     for (const it of bd.items) {
       if (it.kind === "expense") {
-        const byDebtor = it.paidBy === debtorId;
+        const byViewer = it.paidBy === vId;
         const item = el(
           "div",
           {
@@ -513,12 +511,12 @@ export function mountApp(
           el(
             "span",
             { t: "item-amount", cls: "item-amount" },
-            (byDebtor ? "+" : "-") + formatCents(it.shareCents),
+            (byViewer ? "+" : "-") + formatCents(it.shareCents),
           ),
           el(
             "span",
             { t: "item-detail", cls: "item-detail" },
-            `Share of ${formatCents(it.expenseAmountCents)}, paid by ${byDebtor ? dName : cName}`,
+            `Share of ${formatCents(it.expenseAmountCents)}, paid by ${it.paidBy === debtorId ? dName : cName}`,
           ),
         );
         if (it.note !== null) {
@@ -541,8 +539,7 @@ export function mountApp(
         }
         screen.append(item);
       } else {
-        const fromCreditor = it.from === creditorId;
-        const item = el(
+                const item = el(
           "div",
           {
             t: `breakdown-item-${it.settlementId}`,
@@ -553,12 +550,12 @@ export function mountApp(
           el(
             "span",
             { t: "item-label", cls: "item-label" },
-            fromCreditor ? `Payment from ${cName}` : "Payment",
+            `Payment from ${it.from === debtorId ? dName : cName}`,
           ),
           el(
             "span",
             { t: "item-amount", cls: "item-amount" },
-            (fromCreditor ? "-" : "+") + formatCents(it.amountCents),
+            (it.from === vId ? "+" : "-") + formatCents(it.amountCents),
           ),
         );
         if (it.note !== null) item.append(el("span", { t: "item-note", cls: "item-note" }, it.note));
@@ -650,20 +647,18 @@ export function mountApp(
     const lg = L();
     const eb = errorBox();
     const screen = el("section", { cls: "screen has-tabs" }, el("h1", {}, "History"), eb.host);
-    const rows: { date: string; kind: 0 | 1; num: number; node: () => HTMLElement }[] = [];
-    for (const e of lg.listExpenses()) {
-      rows.push({ date: e.date, kind: 0, num: idNum(e.id), node: () => historyRow(e, null, eb) });
+    const rows: (() => HTMLElement)[] = [];
+    for (const r of lg.listRecords().reverse()) {
+      rows.push(
+        r.kind === "expense"
+          ? () => historyRow(r.expense, null, eb)
+          : () => historyRow(null, r.settlement, eb),
+      );
     }
-    for (const s of lg.listSettlements()) {
-      rows.push({ date: s.date, kind: 1, num: idNum(s.id), node: () => historyRow(null, s, eb) });
-    }
-    rows.sort((a, b) =>
-      a.date < b.date ? 1 : a.date > b.date ? -1 : a.kind !== b.kind ? a.kind - b.kind : b.num - a.num,
-    );
     if (rows.length === 0) {
       screen.append(el("p", { t: "history-empty", cls: "empty" }, "No expenses or payments yet"));
     }
-    for (const r of rows) screen.append(r.node());
+    for (const r of rows) screen.append(r());
     return screen;
   }
 
@@ -1313,7 +1308,7 @@ export function mountApp(
           screen = dashboardScreen();
           break;
         case "breakdown":
-          screen = breakdownScreen(route.debtorId, route.creditorId);
+          screen = breakdownScreen(route.debtorId, route.creditorId, route.viewerId);
           break;
         case "history":
           screen = historyScreen();

@@ -109,7 +109,7 @@ describe("dashboard", () => {
     expect(q("pay-list-p1")).not.toBeNull();
     expect(q("request-list-p1")).not.toBeNull();
     expect(ids("pay-row-p1-")).toEqual(["pay-row-p1-p2"]);
-    expect(attr("pay-row-p1-p2", "href")).toBe("#/breakdown/p1/p2");
+    expect(attr("pay-row-p1-p2", "href")).toBe("#/breakdown/p1/p2?as=p1");
     expect(must("pay-row-p1-p2").tagName).toBe("A");
     expect(rowText("pay-row-p1-p2", "row-name")).toBe("Celine");
     expect(rowText("pay-row-p1-p2", "row-amount")).toBe("$40.00"); // netted: 70 - 30
@@ -117,7 +117,7 @@ describe("dashboard", () => {
     expect(q("request-row-p1-p2")).toBeNull();
     expect(rowText("request-row-p1-p3", "row-name")).toBe("Bob");
     expect(rowText("request-row-p1-p3", "row-amount")).toBe("$30.00");
-    expect(attr("request-row-p1-p3", "href")).toBe("#/breakdown/p3/p1");
+    expect(attr("request-row-p1-p3", "href")).toBe("#/breakdown/p3/p1?as=p1");
     expect(q("pay-empty-p1")).toBeNull();
     expect(q("request-empty-p1")).toBeNull();
     expect(q("person-card-p3")).toBeNull();
@@ -130,7 +130,7 @@ describe("dashboard", () => {
     expect(ids("pay-row-p2-")).toEqual([]);
     expect(ids("request-row-p2-")).toEqual(["request-row-p2-p1"]);
     expect(rowText("request-row-p2-p1", "row-amount")).toBe("$40.00");
-    expect(attr("request-row-p2-p1", "href")).toBe("#/breakdown/p1/p2");
+    expect(attr("request-row-p2-p1", "href")).toBe("#/breakdown/p1/p2?as=p2");
   });
 
   it("AC-16 empty lists", () => {
@@ -208,7 +208,7 @@ describe("breakdown", () => {
     expect(r.textContent!.trim()).toBe("Receipt");
 
     expect(rowText("breakdown-item-s1", "item-date")).toBe("Mar 10, 2024");
-    expect(rowText("breakdown-item-s1", "item-label")).toBe("Payment");
+    expect(rowText("breakdown-item-s1", "item-label")).toBe("Payment from Celine");
     expect(rowText("breakdown-item-s1", "item-amount")).toBe("+$20.00");
     expect(rowText("breakdown-item-s1", "item-note")).toBe("venmo");
     expect(inRow("breakdown-item-s1", "item-receipt")).toBeNull();
@@ -273,7 +273,7 @@ describe("history", () => {
 
   it("AC-23 order, labels, edit links", () => {
     mount(memStore(seed23()), "#/history");
-    expect(ids("history-row-")).toEqual(["history-row-e3", "history-row-e1", "history-row-s1", "history-row-e2"]);
+    expect(ids("history-row-")).toEqual(["history-row-e3", "history-row-s1", "history-row-e2", "history-row-e1"]);
     expect(rowText("history-row-s1", "row-label")).toBe("Payment: Celine → Elgine");
     expect(rowText("history-row-s1", "row-date")).toBe("Mar 5, 2024");
     expect(rowText("history-row-s1", "row-amount")).toBe("$10.00");
@@ -289,7 +289,7 @@ describe("history", () => {
     expect(q("back-link")).toBeNull(); // cloud-backups AC-15: the tab bar replaces the back link
   });
 
-  it("AC-23 same-date ordering: expenses before settlements, higher id first (e10 before e9)", () => {
+  it("AC-23 (superseded: recording order) all settlements recorded after all expenses come first, newest first", () => {
     const L = base();
     for (let i = 0; i < 10; i++) {
       L.addExpense(eq({ description: `X${i}`, split: { type: "equal", participants: ["p1", "p2"] } }));
@@ -300,16 +300,16 @@ describe("history", () => {
     mount(memStore(L), "#/history");
     const exps = Array.from({ length: 10 }, (_, i) => `history-row-e${10 - i}`);
     const sets = Array.from({ length: 10 }, (_, i) => `history-row-s${10 - i}`);
-    expect(ids("history-row-")).toEqual([...exps, ...sets]);
+    expect(ids("history-row-")).toEqual([...sets, ...exps]);
   });
 
-  it("AC-23 later date first even when created earlier", () => {
+  it("AC-23 (superseded: recording order) newest recorded first even when its date is earlier", () => {
     const L = base();
     L.addExpense(eq({ date: "2024-04-01", split: { type: "equal", participants: ["p1", "p2"] } }));
     L.addExpense(eq({ date: "2024-03-31", split: { type: "equal", participants: ["p1", "p2"] } }));
     L.addSettlement({ from: "p2", to: "p1", amountCents: 100, date: "2024-04-02" });
     mount(memStore(L), "#/history");
-    expect(ids("history-row-")).toEqual(["history-row-s1", "history-row-e1", "history-row-e2"]);
+    expect(ids("history-row-")).toEqual(["history-row-s1", "history-row-e2", "history-row-e1"]);
   });
 
   it("history-empty when nothing exists", () => {
@@ -338,7 +338,7 @@ describe("history", () => {
     expect(state(store).writes).toBe(0);
     click("history-confirm-yes-e2");
     expect(q("history-row-e2")).toBeNull();
-    expect(ids("history-row-")).toEqual(["history-row-e1", "history-row-e3"]);
+    expect(ids("history-row-")).toEqual(["history-row-e3", "history-row-e1"]);
     expect(stored(store).listExpenses().map((e) => e.id).sort()).toEqual(["e1", "e3"]);
     expect(store.writes.length).toBe(1);
   });

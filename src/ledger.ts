@@ -81,6 +81,10 @@ export interface Breakdown {
   items: BreakdownItem[];
 }
 
+export type LedgerRecord =
+  | { kind: "expense"; expense: Expense }
+  | { kind: "settlement"; settlement: Settlement };
+
 interface StoredExpense extends Expense { seq: number }
 interface StoredSettlement extends Settlement { seq: number }
 
@@ -401,6 +405,15 @@ export class Ledger {
     const idx = this.settlements.findIndex((s) => s.id === id);
     if (idx < 0) fail("UNKNOWN_SETTLEMENT");
     this.settlements.splice(idx, 1);
+  }
+
+  listRecords(): LedgerRecord[] {
+    const all: { seq: number; rec: LedgerRecord }[] = [];
+    for (const e of this.expenses) all.push({ seq: e.seq, rec: { kind: "expense", expense: copyExpense(e) } });
+    for (const x of this.settlements) {
+      all.push({ seq: x.seq, rec: { kind: "settlement", settlement: copySettlement(x) } });
+    }
+    return all.sort((a, b) => a.seq - b.seq).map((r) => r.rec);
   }
 
   listSettlements(): Settlement[] {
