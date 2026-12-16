@@ -31,16 +31,26 @@ afterEach(cleanupSync);
 
 /** seed15 (Elgine p1, Celine p2, Bob p3) plus a Bob-paid expense and two settlements. */
 function rich(): Ledger {
-  const L = seed15();
+  // Same data (ids, dates, amounts) as before netting. With netting the settlements must be recorded
+  // while the payer still owes on net, so they are created right after e1 and before the Concert (e2).
+  const L = base(true);
+  L.addExpense(eq()); // e1, as in seed15
+  L.addSettlement({ from: "p3", to: "p1", amountCents: 500, date: "2024-03-08" } as any); // s1
+  L.addSettlement({ from: "p2", to: "p1", amountCents: 1000, date: "2024-03-09" } as any); // s2
+  L.addExpense({
+    description: "Concert",
+    amountCents: 12000,
+    paidBy: "p2",
+    date: "2024-03-06",
+    split: { type: "exact", shares: { p1: 7000, p2: 5000 } },
+  } as any); // e2, as in seed15
   L.addExpense({
     description: "Bob lunch",
     amountCents: 2000,
     paidBy: "p3",
     date: "2024-03-07",
     split: { type: "equal", participants: ["p1", "p3"] },
-  } as any);
-  L.addSettlement({ from: "p3", to: "p1", amountCents: 500, date: "2024-03-08" } as any);
-  L.addSettlement({ from: "p2", to: "p1", amountCents: 1000, date: "2024-03-09" } as any);
+  } as any); // e3
   return L;
 }
 
@@ -68,9 +78,10 @@ function expectCards(elgine: string, celine: string) {
 }
 
 function expectRichRows() {
+  // netted: Celine appears only once for Elgine (under pay)
   expect(attr("request-row-p1-p3", "data-person")).toBe("other");
-  expect(attr("request-row-p1-p2", "data-person")).toBe("celine");
   expect(attr("pay-row-p1-p2", "data-person")).toBe("celine");
+  expect(q("request-row-p1-p2")).toBeNull();
 }
 
 function expandBoth() {
@@ -121,14 +132,15 @@ describe("AC-3 pay/request rows", () => {
     click("person-toggle-p1");
     expectRichRows();
     click("person-toggle-p2");
-    expect(attr("pay-row-p2-p1", "data-person")).toBe("elgine");
+    expect(attr("request-row-p2-p1", "data-person")).toBe("elgine"); // netted: Elgine owes Celine
+    expect(q("pay-row-p2-p1")).toBeNull();
   });
   it("AC-3 texts of rows unchanged", () => {
     mount(memStore(seed15()), "");
     click("person-toggle-p1");
     expect(rowText("pay-row-p1-p2", "row-name")).toBe("Celine");
-    expect(rowText("pay-row-p1-p2", "row-amount")).toBe("$70.00");
-    expect(rowText("request-row-p1-p2", "row-amount")).toBe("$30.00");
+    expect(rowText("pay-row-p1-p2", "row-amount")).toBe("$40.00"); // netted 70 - 30
+    expect(q("request-row-p1-p2")).toBeNull();
     expect(rowText("request-row-p1-p3", "row-name")).toBe("Bob");
     expect(rowText("request-row-p1-p3", "row-amount")).toBe("$30.00");
     expect(attr("pay-row-p1-p2", "href")).toBe("#/breakdown/p1/p2");
@@ -137,29 +149,36 @@ describe("AC-3 pay/request rows", () => {
 });
 
 describe("AC-4 breakdown creditor", () => {
-  it("AC-4 creditor Elgine", () => {
-    mount(memStore(rich()), "#/breakdown/p2/p1");
+  // rich(): netted Elgine owes Celine 50.00, Bob owes Elgine 15.00. A net-negative URL renders swapped.
+  it("AC-4 creditor Elgine (Bob owes Elgine)", () => {
+    mount(memStore(rich()), "#/breakdown/p3/p1");
     expect(attr("breakdown-total", "data-creditor")).toBe("elgine");
   });
   it("AC-4 creditor Celine", () => {
     mount(memStore(rich()), "#/breakdown/p1/p2");
     expect(attr("breakdown-total", "data-creditor")).toBe("celine");
   });
+  it("AC-4 reversed URL renders the actual creditor (netting)", () => {
+    mount(memStore(rich()), "#/breakdown/p2/p1");
+    expect(attr("breakdown-total", "data-creditor")).toBe("celine");
+  });
   it("AC-4 creditor Bob is other", () => {
-    mount(memStore(rich()), "#/breakdown/p1/p3");
+    const L = base(true);
+    L.addExpense(eq({ paidBy: "p3", split: { type: "equal", participants: ["p1", "p3"] } }));
+    mount(memStore(L), "#/breakdown/p1/p3");
     expect(attr("breakdown-total", "data-creditor")).toBe("other");
   });
   it("AC-4 creditor attribute follows name with shifted ids", () => {
     mount(memStore(shifted()), "#/breakdown/p3/p2");
     expect(attr("breakdown-total", "data-creditor")).toBe("elgine");
-    go("#/breakdown/p2/p3");
-    expect(attr("breakdown-total", "data-creditor")).toBe("celine");
+    go("#/breakdown/p2/p3"); // net negative: renders as p3/p2, so the creditor is still Elgine
+    expect(attr("breakdown-total", "data-creditor")).toBe("elgine");
     go("#/breakdown/p2/p1");
     expect(attr("breakdown-total", "data-creditor")).toBe("other");
   });
   it("AC-4 text of total unchanged", () => {
     mount(memStore(seed15()), "#/breakdown/p1/p2");
-    expect(text("breakdown-total")).toBe("$70.00");
+    expect(text("breakdown-total")).toBe("$40.00"); // netted 70 - 30
     expect(text("breakdown-title")).toBe("Elgine owes Celine");
   });
 });
@@ -220,14 +239,14 @@ describe("AC-6 data-sign and re-render", () => {
     expandBoth();
     expectCards("p1", "p2");
     expectRichRows();
-    expect(attr("pay-row-p2-p1", "data-person")).toBe("elgine");
+    expect(attr("request-row-p2-p1", "data-person")).toBe("elgine"); // netted: Elgine owes Celine
     expect(attr("person-balance-p1", "data-sign")).toBe("negative");
     expect(attr("person-balance-p2", "data-sign")).toBe("positive");
   });
   it("AC-6 attributes survive a duplicate hashchange on breakdown and history", () => {
-    mount(memStore(rich()), "#/breakdown/p1/p3");
-    go("#/breakdown/p1/p3");
-    expect(attr("breakdown-total", "data-creditor")).toBe("other");
+    mount(memStore(rich()), "#/breakdown/p3/p1");
+    go("#/breakdown/p3/p1");
+    expect(attr("breakdown-total", "data-creditor")).toBe("elgine");
     go("#/history");
     go("#/history");
     expect(attr("history-row-e2", "data-person")).toBe("celine");
@@ -261,8 +280,8 @@ describe("AC-6 data-sign and re-render", () => {
     expect(attr("history-row-e2", "data-person")).toBe("celine");
     expect(attr("history-row-e3", "data-person")).toBe("other");
     expect(attr("history-row-s1", "data-person")).toBe("other");
-    go("#/breakdown/p1/p3");
-    expect(attr("breakdown-total", "data-creditor")).toBe("other");
+    go("#/breakdown/p3/p1");
+    expect(attr("breakdown-total", "data-creditor")).toBe("elgine");
   });
   it("AC-6 sync mode: shifted ledger by name after refresh", async () => {
     const api = new FakeApi();
@@ -316,6 +335,9 @@ function lowerRich(): Ledger {
   L.addPerson("celine");
   L.addPerson("Bob");
   L.addExpense(eq()); // e1 paid by p1, equal over p1,p2,p3
+  // netting: settlements first (same ids/dates as before), while p2 and p3 still owe Elgine on net
+  L.addSettlement({ from: "p3", to: "p1", amountCents: 500, date: "2024-03-08" } as any);
+  L.addSettlement({ from: "p2", to: "p1", amountCents: 1000, date: "2024-03-09" } as any);
   L.addExpense({
     description: "Concert",
     amountCents: 12000,
@@ -330,8 +352,6 @@ function lowerRich(): Ledger {
     date: "2024-03-07",
     split: { type: "equal", participants: ["p1", "p3"] },
   } as any);
-  L.addSettlement({ from: "p3", to: "p1", amountCents: 500, date: "2024-03-08" } as any);
-  L.addSettlement({ from: "p2", to: "p1", amountCents: 1000, date: "2024-03-09" } as any);
   return L;
 }
 
@@ -476,16 +496,16 @@ describe("review gaps: lowercase names and shifted refresh", () => {
     mount(memStore(lowerRich()), "");
     click("person-toggle-p1");
     expect(attr("request-row-p1-p3", "data-person")).toBe("other");
-    expect(attr("request-row-p1-p2", "data-person")).toBe("celine");
     expect(attr("pay-row-p1-p2", "data-person")).toBe("celine");
+    expect(q("request-row-p1-p2")).toBeNull();
     click("person-toggle-p2");
-    expect(attr("pay-row-p2-p1", "data-person")).toBe("elgine");
-    go("#/breakdown/p2/p1");
-    expect(attr("breakdown-total", "data-creditor")).toBe("elgine");
+    expect(attr("request-row-p2-p1", "data-person")).toBe("elgine");
+    go("#/breakdown/p2/p1"); // net negative: renders as p1/p2, creditor Celine
+    expect(attr("breakdown-total", "data-creditor")).toBe("celine");
     go("#/breakdown/p1/p2");
     expect(attr("breakdown-total", "data-creditor")).toBe("celine");
-    go("#/breakdown/p1/p3");
-    expect(attr("breakdown-total", "data-creditor")).toBe("other");
+    go("#/breakdown/p3/p1");
+    expect(attr("breakdown-total", "data-creditor")).toBe("elgine");
     go("#/history");
     expect(attr("history-row-e1", "data-person")).toBe("elgine");
     expect(attr("history-row-e2", "data-person")).toBe("celine");

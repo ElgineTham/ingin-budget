@@ -227,7 +227,7 @@ describe("startup and passcode screen", () => {
     await settle();
     must("history-row-e2");
     go("#/breakdown/p1/p2");
-    expect(text("breakdown-total")).toBe("$50.00");
+    expect(text("breakdown-total")).toBe("$27.25"); // netted: Rent 50.00 owed to Celine minus Dinner 22.75 owed by Celine
     fireVisibility("visible");
     api.resolveLoad(ok(3, A()));
     await settle();

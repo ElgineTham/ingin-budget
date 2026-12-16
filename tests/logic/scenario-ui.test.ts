@@ -63,55 +63,67 @@ describe("Scenario A on the dashboard", () => {
     expect(ui.q("person-card-p4")).toBeNull();
   });
 
-  it("AC-29 Elgine's pay and request rows", () => {
+  it("AC-29 Elgine's pay and request rows (netted: Celine appears only under pay)", () => {
     mountA("");
     const ui = D();
     ui.click("person-toggle-p1");
-    expect(ui.ids("pay-row-p1-")).toEqual(["pay-row-p1-p2", "pay-row-p1-p3"]);
+    expect(ui.ids("pay-row-p1-")).toEqual(["pay-row-p1-p2"]);
     expect(ui.childText("pay-row-p1-p2", "row-name")).toBe("Celine");
-    expect(ui.childText("pay-row-p1-p2", "row-amount")).toBe("$470.00");
+    expect(ui.childText("pay-row-p1-p2", "row-amount")).toBe("$426.66");
     expect(ui.attr("pay-row-p1-p2", "href")).toBe("#/breakdown/p1/p2");
-    expect(ui.childText("pay-row-p1-p3", "row-name")).toBe("Bob");
-    expect(ui.childText("pay-row-p1-p3", "row-amount")).toBe("$5.00");
-    expect(ui.attr("pay-row-p1-p3", "href")).toBe("#/breakdown/p1/p3");
 
-    expect(ui.ids("request-row-p1-")).toEqual(["request-row-p1-p3", "request-row-p1-p2", "request-row-p1-p4"]);
-    expect([ui.childText("request-row-p1-p3", "row-name"), ui.childText("request-row-p1-p3", "row-amount")]).toEqual(["Bob", "$63.33"]);
-    expect([ui.childText("request-row-p1-p2", "row-name"), ui.childText("request-row-p1-p2", "row-amount")]).toEqual(["Celine", "$43.34"]);
+    expect(ui.ids("request-row-p1-")).toEqual(["request-row-p1-p3", "request-row-p1-p4"]);
+    expect([ui.childText("request-row-p1-p3", "row-name"), ui.childText("request-row-p1-p3", "row-amount")]).toEqual(["Bob", "$58.33"]);
     expect([ui.childText("request-row-p1-p4", "row-name"), ui.childText("request-row-p1-p4", "row-amount")]).toEqual(["Dana", "$33.33"]);
     expect(ui.attr("request-row-p1-p3", "href")).toBe("#/breakdown/p3/p1");
-    expect(ui.attr("request-row-p1-p2", "href")).toBe("#/breakdown/p2/p1");
     expect(ui.attr("request-row-p1-p4", "href")).toBe("#/breakdown/p4/p1");
   });
 
-  it("AC-30 Celine's pay and request rows", () => {
+  it("AC-30 Celine's pay and request rows (netted)", () => {
     mountA("");
     const ui = D();
     ui.click("person-toggle-p2");
-    expect(ui.ids("pay-row-p2-")).toEqual(["pay-row-p2-p1", "pay-row-p2-p3"]);
-    expect([ui.childText("pay-row-p2-p1", "row-name"), ui.childText("pay-row-p2-p1", "row-amount")]).toEqual(["Elgine", "$43.34"]);
+    expect(ui.ids("pay-row-p2-")).toEqual(["pay-row-p2-p3"]);
     expect([ui.childText("pay-row-p2-p3", "row-name"), ui.childText("pay-row-p2-p3", "row-amount")]).toEqual(["Bob", "$5.01"]);
     expect(ui.ids("request-row-p2-")).toEqual(["request-row-p2-p1"]);
-    expect([ui.childText("request-row-p2-p1", "row-name"), ui.childText("request-row-p2-p1", "row-amount")]).toEqual(["Elgine", "$470.00"]);
+    expect([ui.childText("request-row-p2-p1", "row-name"), ui.childText("request-row-p2-p1", "row-amount")]).toEqual(["Elgine", "$426.66"]);
   });
 });
 
 describe("Scenario A breakdown screens", () => {
-  it("AC-31 breakdown Celine owes Elgine", () => {
+  it("AC-31 breakdown p2/p1 is net negative, so it renders as Elgine owes Celine $426.66 with all six items", () => {
     mountA("#/breakdown/p2/p1");
     const ui = D();
-    expect(ui.text("breakdown-title")).toBe("Celine owes Elgine");
-    expect(ui.text("breakdown-total")).toBe("$43.34");
-    expect(ui.ids("breakdown-item-")).toEqual(["breakdown-item-e1", "breakdown-item-e4", "breakdown-item-s1"]);
-    expect(ui.childText("breakdown-item-e1", "item-amount")).toBe("$30.00");
-    expect(ui.childText("breakdown-item-e1", "item-detail")).toBe("Share of $90.01");
+    expect(hash()).toBe("#/breakdown/p2/p1");
+    expect(ui.text("breakdown-title")).toBe("Elgine owes Celine");
+    expect(ui.text("breakdown-total")).toBe("$426.66");
+    expect(ui.ids("breakdown-item-")).toEqual([
+      "breakdown-item-e1",
+      "breakdown-item-e2",
+      "breakdown-item-e4",
+      "breakdown-item-e5",
+      "breakdown-item-s1",
+      "breakdown-item-s2",
+    ]);
+    // e1: paid by Elgine (the displayed debtor): shown "+"
+    expect(ui.childText("breakdown-item-e1", "item-amount")).toBe("+$30.00");
+    expect(ui.childText("breakdown-item-e1", "item-detail")).toBe("Share of $90.01, paid by Elgine");
     expect(ui.child("breakdown-item-e1", "item-receipt")!.getAttribute("href")).toBe("https://example.com/r1");
-    expect(ui.childText("breakdown-item-e4", "item-amount")).toBe("$33.34");
-    expect(ui.childText("breakdown-item-e4", "item-detail")).toBe("Share of $100.00");
+    // e2: paid by Celine (the displayed creditor): shown "-"
+    expect(ui.childText("breakdown-item-e2", "item-amount")).toBe("-$70.00");
+    expect(ui.childText("breakdown-item-e2", "item-detail")).toBe("Share of $120.00, paid by Celine");
+    expect(ui.childText("breakdown-item-e4", "item-amount")).toBe("+$33.34");
+    expect(ui.childText("breakdown-item-e4", "item-detail")).toBe("Share of $100.00, paid by Elgine");
     expect(ui.child("breakdown-item-e4", "item-receipt")!.getAttribute("href")).toBe("https://example.com/r4");
+    expect(ui.childText("breakdown-item-e5", "item-amount")).toBe("-$500.00");
+    // s1: Celine -> Elgine (creditor -> debtor in the displayed view)
+    expect(ui.childText("breakdown-item-s1", "item-label")).toBe("Payment from Celine");
     expect(ui.childText("breakdown-item-s1", "item-amount")).toBe("-$20.00");
     expect(ui.childText("breakdown-item-s1", "item-note")).toBe("venmo");
-    expect(ui.attr("breakdown-pay-link", "href")).toBe("#/payment/new?from=p2&to=p1&amount=4334");
+    // s2: Elgine -> Celine
+    expect(ui.childText("breakdown-item-s2", "item-label")).toBe("Payment");
+    expect(ui.childText("breakdown-item-s2", "item-amount")).toBe("+$100.00");
+    expect(ui.attr("breakdown-pay-link", "href")).toBe("#/payment/new?from=p1&to=p2&amount=42666");
   });
 
   it("AC-32 every receipt link is safe and exact; no-receipt expenses have none", () => {
@@ -140,7 +152,7 @@ describe("Scenario A breakdown screens", () => {
           }
         }
       }
-    expect(linksSeen).toBe(7); // e1: p2,p3 (2) + e3: p1,p2 (2) + e4: p2,p3,p4 (3)
+    expect(linksSeen).toBe(14); // both directions of each pair now list the same items: e1: p1-p2,p1-p3 (4) + e3: p3-p1,p3-p2 (4) + e4: p1-p2,p1-p3,p1-p4 (6)
   });
 
   it("AC-33 receipts reach every debtor of the expense", () => {
@@ -170,16 +182,16 @@ describe("built only through the forms", () => {
     fillExpense({ description: "Groceries", amount: "90.01", receipt: " https://example.com/g ", check: { p3: true } });
     submit();
     expect(hash()).toBe("#/");
-    // Concert
-    go("#/expense/new");
-    fillExpense({ description: "Concert", amount: "120", paidBy: "p2", exact: { p1: "70", p2: "50" } });
-    submit();
-    expect(hash()).toBe("#/");
-    // payment Celine -> Elgine 20
+    // payment Celine -> Elgine 20 (recorded before the Concert: with netting Celine only owes Elgine until then)
     go("#/payment/new");
     ui.set("field-amount", "20");
     ui.set("field-note", "venmo");
     ui.click("form-submit");
+    expect(hash()).toBe("#/");
+    // Concert
+    go("#/expense/new");
+    fillExpense({ description: "Concert", amount: "120", paidBy: "p2", exact: { p1: "70", p2: "50" } });
+    submit();
     expect(hash()).toBe("#/");
     return { store, ui };
   }
@@ -189,18 +201,18 @@ describe("built only through the forms", () => {
     expect(ui.text("person-balance-p1")).toBe("-$30.00");
     expect(ui.text("person-balance-p2")).toBe("+$60.00");
     ui.click("person-toggle-p1");
-    expect(ui.ids("request-row-p1-")).toEqual(["request-row-p1-p3", "request-row-p1-p2"]);
+    expect(ui.ids("request-row-p1-")).toEqual(["request-row-p1-p3"]);
     expect(ui.childText("request-row-p1-p3", "row-name")).toBe("Bob");
     expect(ui.childText("request-row-p1-p3", "row-amount")).toBe("$30.00");
-    expect(ui.childText("request-row-p1-p2", "row-name")).toBe("Celine");
-    expect(ui.childText("request-row-p1-p2", "row-amount")).toBe("$10.00");
     expect(ui.ids("pay-row-p1-")).toEqual(["pay-row-p1-p2"]);
-    expect(ui.childText("pay-row-p1-p2", "row-amount")).toBe("$70.00");
-    go("#/breakdown/p2/p1");
-    expect(ui.text("breakdown-total")).toBe("$10.00");
+    expect(ui.childText("pay-row-p1-p2", "row-name")).toBe("Celine");
+    expect(ui.childText("pay-row-p1-p2", "row-amount")).toBe("$60.00"); // 70 - (30 - 20)
+    go("#/breakdown/p2/p1"); // net negative: renders as Elgine owes Celine
+    expect(ui.text("breakdown-title")).toBe("Elgine owes Celine");
+    expect(ui.text("breakdown-total")).toBe("$60.00");
     go("#/breakdown/p3/p1");
     expect(ui.text("breakdown-total")).toBe("$30.00");
-    expect(ui.childText("breakdown-item-e1", "item-amount")).toBe("$30.00");
+    expect(ui.childText("breakdown-item-e1", "item-amount")).toBe("-$30.00");
     expect(ui.child("breakdown-item-e1", "item-receipt")!.getAttribute("href")).toBe("https://example.com/g");
     // stored receipt is trimmed, shares as expected
     const L = stored(store);
@@ -215,11 +227,11 @@ describe("built only through the forms", () => {
     submit();
     expect(hash()).toBe("#/history");
 
-    go("#/breakdown/p2/p1");
-    expect(ui.childText("breakdown-item-e1", "item-amount")).toBe("$30.01");
-    expect(ui.text("breakdown-total")).toBe("$10.01");
+    go("#/breakdown/p2/p1"); // net negative: renders as Elgine owes Celine; e1 was paid by Elgine
+    expect(ui.childText("breakdown-item-e1", "item-amount")).toBe("+$30.01");
+    expect(ui.text("breakdown-total")).toBe("$59.99"); // 70 - (30.01 - 20)
     go("#/breakdown/p3/p1");
-    expect(ui.childText("breakdown-item-e1", "item-amount")).toBe("$30.01");
+    expect(ui.childText("breakdown-item-e1", "item-amount")).toBe("-$30.01");
     expect(ui.text("breakdown-total")).toBe("$30.01");
     go("#/");
     expect(ui.text("person-balance-p1")).toBe("-$29.98");
@@ -336,8 +348,8 @@ describe("bad input, UI numbers", () => {
       expect(document.body.textContent!, text).not.toMatch(/\d\.\d{3,}/);
       expect(document.body.textContent!).not.toContain("0.29000000000000004");
       go("#/breakdown/p2/p1");
-      expect(ui.childText("breakdown-item-e1", "item-amount"), text).toBe(fmt(celine));
-      expect(ui.childText("breakdown-item-e1", "item-detail"), text).toBe("Share of " + fmt(cents));
+      expect(ui.childText("breakdown-item-e1", "item-amount"), text).toBe("-" + fmt(celine));
+      expect(ui.childText("breakdown-item-e1", "item-detail"), text).toBe("Share of " + fmt(cents) + ", paid by Elgine");
     }
   });
 

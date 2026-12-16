@@ -158,12 +158,16 @@ describe("AC-3 order", () => {
 describe("AC-4 breakdown explain", () => {
   it("AC-4 text and position", () => {
     mount(memStore(withExpense()), "#/breakdown/p2/p1");
-    expect(text("breakdown-explain")).toBe("Celine's share of what Elgine paid, minus payments back.");
+    expect(text("breakdown-explain")).toBe(
+      "Plus is in Celine's favor, minus is in Elgine's favor. Together they make what Celine owes.",
+    );
     expect(must("breakdown-total").nextElementSibling).toBe(must("breakdown-explain"));
   });
-  it("AC-4 reversed direction", () => {
+  it("AC-4 reversed direction (netting: net-negative URL renders as the actual debtor)", () => {
     mount(memStore(withExpense()), "#/breakdown/p1/p2");
-    expect(text("breakdown-explain")).toBe("Elgine's share of what Celine paid, minus payments back.");
+    expect(text("breakdown-explain")).toBe(
+      "Plus is in Celine's favor, minus is in Elgine's favor. Together they make what Celine owes.",
+    );
   });
 });
 
@@ -591,7 +595,9 @@ describe("AC-13 sync mode", () => {
     expect(text("payment-hint")).toBe("Elgine doesn't owe Celine anything right now.");
     window.location.hash = "#/breakdown/p2/p1";
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
-    expect(text("breakdown-explain")).toBe("Celine's share of what Elgine paid, minus payments back.");
+    expect(text("breakdown-explain")).toBe(
+      "Plus is in Celine's favor, minus is in Elgine's favor. Together they make what Celine owes.",
+    );
   });
 });
 
@@ -692,12 +698,19 @@ describe("AC-15 script-like text stays text", () => {
   });
   it("AC-15 breakdown-explain", () => {
     const { root } = mount(memStore(bobLedger()), "#/breakdown/p3/p1");
-    expect(text("breakdown-explain")).toBe("<b>Bob</b>'s share of what Elgine paid, minus payments back.");
+    expect(text("breakdown-explain")).toBe(
+      "Plus is in <b>Bob</b>'s favor, minus is in Elgine's favor. Together they make what <b>Bob</b> owes.",
+    );
     expect(root.querySelector("b")).toBeNull();
   });
   it("AC-15 the bad name as creditor", () => {
-    const { root } = mount(memStore(bobLedger()), "#/breakdown/p1/p3");
-    expect(text("breakdown-explain")).toBe("Elgine's share of what <b>Bob</b> paid, minus payments back.");
+    const L = base();
+    L.addPerson("<b>Bob</b>");
+    L.addExpense(eq({ paidBy: "p3", amountCents: 9000, split: { type: "equal", participants: ["p1", "p3"] } }));
+    const { root } = mount(memStore(L), "#/breakdown/p1/p3");
+    expect(text("breakdown-explain")).toBe(
+      "Plus is in Elgine's favor, minus is in <b>Bob</b>'s favor. Together they make what Elgine owes.",
+    );
     expect(root.querySelector("b")).toBeNull();
   });
   it("AC-15 expense form with the bad name adds no elements", () => {

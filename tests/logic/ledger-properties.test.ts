@@ -1,4 +1,6 @@
 // Random-sequence property tests (AC-1 .. AC-12) against the independent reference model.
+// Updated to the pairwise-netting rule (specs/pairwise-netting.md): the netting invariants
+// are tagged NET-AC-24 (spec AC-24).
 import { describe, it, expect, beforeAll } from "vitest";
 import { Ledger, LedgerError } from "../../src/ledger";
 import { Rng } from "./rng";
@@ -329,13 +331,17 @@ function checkInvariants(L: Ledger, M: RefModel): void {
     "listSettlements order",
   );
 
-  // debt matrix AC-3
+  // debt matrix AC-3 (netted rule) and NET-AC-24 antisymmetry
   for (const d of ids)
     for (const c of ids) {
       if (d === c) continue;
       const a = L.amountOwed(d, c);
       same("AC-3", a, M.owed(d, c), `amountOwed(${d},${c})`);
       need("AC-3", a >= 0, `amountOwed(${d},${c}) negative`);
+      const back = L.amountOwed(c, d);
+      need("NET-AC-24", a === 0 || back === 0, `both directions non-zero for ${d}/${c}: ${a} and ${back}`);
+      same("NET-AC-24", a - back, M.net(d, c), `amountOwed(${d},${c}) - amountOwed(${c},${d}) vs net`);
+      same("NET-AC-24", M.net(d, c), -M.net(c, d), `net(${d},${c}) == -net(${c},${d})`);
     }
 
   // summaries AC-4,5,6
@@ -345,6 +351,8 @@ function checkInvariants(L: Ledger, M: RefModel): void {
     const s = sums.get(id)!;
     total += s.balanceCents;
     same("AC-6", s, M.summary(id), `summary(${id})`);
+    same("NET-AC-24", s.balanceCents, M.balanceDirect(id), `balance(${id}) equals old-rule / direct balance`);
+    for (const x of s.pay) need("NET-AC-24", !s.request.some((y) => y.personId === x.personId), `${id}: ${x.personId} in both pay and request`);
     need("AC-6", s.balanceCents === s.requestTotalCents - s.payTotalCents, `balance identity ${id}`);
   }
   need("AC-4", total === 0, `balances sum to ${total}, not 0`);
@@ -363,7 +371,10 @@ function checkInvariants(L: Ledger, M: RefModel): void {
       if (d === c) continue;
       const bd = L.getBreakdown(d, c);
       same("AC-7", bd, M.breakdown(d, c), `breakdown(${d},${c})`);
-      same("AC-7", bd.totalCents, L.amountOwed(d, c), `breakdown(${d},${c}).totalCents vs amountOwed`);
+      same("NET-AC-24", bd.totalCents, M.net(d, c), `breakdown(${d},${c}).totalCents vs net`);
+      same("NET-AC-24", bd.items.reduce((acc: number, it: any) => acc + it.effectCents, 0), bd.totalCents, `breakdown(${d},${c}) effect sum vs total`);
+      if (L.amountOwed(d, c) > 0) same("NET-AC-24", bd.totalCents, L.amountOwed(d, c), `breakdown(${d},${c}).totalCents vs amountOwed`);
+      same("NET-AC-24", L.getBreakdown(c, d).items.map((i: any) => i.expenseId ?? i.settlementId), bd.items.map((i: any) => i.expenseId ?? i.settlementId), `breakdown(${d},${c}) and (${c},${d}) list the same items`);
       const keys = bd.items.map((i: any) => (i.kind === "expense" ? "E" + i.expenseId : "S" + i.settlementId));
       need("AC-7", new Set(keys).size === keys.length, `breakdown(${d},${c}) has a duplicate item`);
       for (const it of bd.items as any[]) {
@@ -387,12 +398,17 @@ function probeIds(L: Ledger, M: RefModel): void {
     "e" + M.nextExpense,
     "next expense id",
   );
-  same("AC-9", c.addSettlement({ from: "p2", to: "p1", amountCents: 1, date: "2024-03-01" }).id, "s" + M.nextSettlement, "next settlement id");
+  // netting: pay in the direction that is actually owed (add a second probe expense if p1/p2 are exactly square)
+  if (c.amountOwed("p2", "p1") < 1 && c.amountOwed("p1", "p2") < 1) {
+    c.addExpense({ description: "probe 2", amountCents: 1, paidBy: "p1", date: "2024-03-01", split: { type: "exact", shares: { p2: 1 } } });
+  }
+  const [from, to] = c.amountOwed("p2", "p1") >= 1 ? ["p2", "p1"] : ["p1", "p2"];
+  same("AC-9", c.addSettlement({ from, to, amountCents: 1, date: "2024-03-01" }).id, "s" + M.nextSettlement, "next settlement id");
 }
 
 // ---------------------------------------------------------------- one seed
 
-const stats = { ops: 0, accepted: 0, overpaymentModel: 0, invalid: 0, remainderEqual: 0, payerIn: 0, payerOut: 0, restores: 0, undos: 0, seeds: 0 };
+const stats = { ops: 0, accepted: 0, overpaymentModel: 0, overpaymentInvalid: 0, formerOverpayment: 0, invalid: 0, remainderEqual: 0, payerIn: 0, payerOut: 0, restores: 0, undos: 0, seeds: 0 };
 const failures: Record<string, string[]> = {};
 const other: string[] = [];
 
@@ -483,6 +499,9 @@ function runSeed(seed: number): void {
         if (expectCode) stats.overpaymentModel++;
       }
       if (op.expectCode) stats.invalid++;
+      if (op.expectCode === "OVERPAYMENT") stats.overpaymentInvalid++;
+      // edits/deletes the old rule would have rejected, now accepted (netting)
+      if (!op.expectCode && (op.t === "updateExpense" || op.t === "deleteExpense") && M.oldRuleViolated()) stats.formerOverpayment++;
 
       if (expectCode) {
         need("AC-9", err instanceof LedgerError, `${op.t} expected to throw ${expectCode} but ${err ? "threw " + String(err) : "succeeded"}`);
@@ -588,12 +607,14 @@ describe("random sequences vs reference model (seeds 1..300)", () => {
     expect(other.slice(0, 5)).toEqual([]);
   });
 
-  it("harness sanity: sequences exercise remainders, payer in/out, overpayments, restores and undo", () => {
+  it("harness sanity: sequences exercise remainders, payer in/out, overpayments, former-overpayment edits, restores and undo", () => {
     expect(stats.ops).toBeGreaterThan(3000);
     expect(stats.remainderEqual).toBeGreaterThan(200);
     expect(stats.payerIn).toBeGreaterThan(200);
     expect(stats.payerOut).toBeGreaterThan(100);
-    expect(stats.overpaymentModel).toBeGreaterThan(20);
+    expect(stats.overpaymentModel).toBe(0); // update/delete never produce OVERPAYMENT any more
+    expect(stats.overpaymentInvalid).toBeGreaterThan(20); // addSettlement beyond the netted amount
+    expect(stats.formerOverpayment).toBeGreaterThan(20); // old-rule OVERPAYMENT edits now accepted
     expect(stats.invalid).toBeGreaterThan(300);
     expect(stats.restores).toBeGreaterThan(100);
     expect(stats.undos).toBeGreaterThan(100);
@@ -605,8 +626,11 @@ describe("random sequences vs reference model (seeds 1..300)", () => {
   it("AC-2 equal-split rule matches the oracle exactly", () => {
     expect(report("AC-2")).toEqual([]);
   });
-  it("AC-3 amountOwed matrix equals the oracle and is never negative", () => {
+  it("AC-3 amountOwed matrix equals the netted oracle and is never negative", () => {
     expect(report("AC-3")).toEqual([]);
+  });
+  it("AC-24 netting invariants: antisymmetry, one direction only, balances equal old-rule balances, breakdown effects sum to total", () => {
+    expect(report("NET-AC-24")).toEqual([]);
   });
   it("AC-4 money is conserved: balances sum to 0", () => {
     expect(report("AC-4")).toEqual([]);

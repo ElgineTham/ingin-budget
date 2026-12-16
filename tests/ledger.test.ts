@@ -150,19 +150,19 @@ describe("correct behavior", () => {
     expect(L.amountOwed("p2", "p1")).toBe(5000);
   });
 
-  it("AC-8: no netting", () => {
+  it("AC-8: netting (supersedes 'no netting'): both directions combine into one amount", () => {
     const L = setup();
     L.addExpense(exp({ amountCents: 2000, split: { type: "equal", participants: ["p1", "p3"] } }));
     L.addExpense(
       exp({ amountCents: 3000, paidBy: "p3", split: { type: "equal", participants: ["p1", "p3"] } }),
     );
-    expect(L.amountOwed("p3", "p1")).toBe(1000);
-    expect(L.amountOwed("p1", "p3")).toBe(1500);
+    expect(L.amountOwed("p3", "p1")).toBe(0);
+    expect(L.amountOwed("p1", "p3")).toBe(500);
     expect(L.getSummary("p1")).toEqual({
-      pay: [{ personId: "p3", amountCents: 1500 }],
-      request: [{ personId: "p3", amountCents: 1000 }],
-      payTotalCents: 1500,
-      requestTotalCents: 1000,
+      pay: [{ personId: "p3", amountCents: 500 }],
+      request: [],
+      payTotalCents: 500,
+      requestTotalCents: 0,
       balanceCents: -500,
     });
   });
@@ -270,6 +270,8 @@ describe("correct behavior", () => {
           shareCents: 5000,
           receiptUrl: null,
           note: null,
+          paidBy: "p1",
+          effectCents: 5000,
         },
         {
           kind: "expense",
@@ -280,8 +282,19 @@ describe("correct behavior", () => {
           shareCents: 3000,
           receiptUrl: "https://example.com/r1",
           note: null,
+          paidBy: "p1",
+          effectCents: 3000,
         },
-        { kind: "settlement", settlementId: "s1", date: "2024-03-10", amountCents: 2000, note: "venmo" },
+        {
+          kind: "settlement",
+          settlementId: "s1",
+          date: "2024-03-10",
+          amountCents: 2000,
+          note: "venmo",
+          from: "p2",
+          to: "p1",
+          effectCents: -2000,
+        },
       ],
     });
   });
@@ -300,13 +313,27 @@ describe("correct behavior", () => {
         shareCents: 3000,
         receiptUrl: "https://example.com/r1",
         note: null,
+        paidBy: "p1",
+        effectCents: 3000,
       },
     ]);
-    expect(L.getBreakdown("p1", "p2")).toEqual({
-      debtorId: "p1",
-      creditorId: "p2",
-      totalCents: 0,
-      items: [],
+    // Reverse direction now lists the same items with negated effects and a negative total.
+    const r = L.getBreakdown("p1", "p2");
+    expect(r.debtorId).toBe("p1");
+    expect(r.creditorId).toBe("p2");
+    expect(r.totalCents).toBe(-6000);
+    expect(r.items.map((i: any) => i.expenseId ?? i.settlementId)).toEqual(["e2", "e1", "s1"]);
+    expect(r.items.map((i: any) => i.effectCents)).toEqual([-5000, -3000, 2000]);
+    expect(r.items.map((i: any) => i.paidBy ?? null)).toEqual(["p1", "p1", null]);
+    expect(r.items[2]).toEqual({
+      kind: "settlement",
+      settlementId: "s1",
+      date: "2024-03-10",
+      amountCents: 2000,
+      note: "venmo",
+      from: "p2",
+      to: "p1",
+      effectCents: 2000,
     });
   });
 
@@ -705,21 +732,31 @@ describe("invalid input", () => {
     return L;
   }
 
-  it("AC-39: delete/update expense causing overpayment", () => {
+  it("AC-39 (netting): delete/update expense that makes payments exceed the debt now succeeds", () => {
     const L = settled();
-    const e1 = L.getExpense("e1");
-    expectLedgerError(L, () => L.deleteExpense("e1"), "OVERPAYMENT");
-    expectLedgerError(L, () => L.updateExpense("e1", exp({ amountCents: 6000 })), "OVERPAYMENT");
-    expect(L.getExpense("e1")).toEqual(e1);
+    L.updateExpense("e1", exp({ amountCents: 6000 }));
+    expect(L.getExpense("e1").shares).toEqual({ p1: 2000, p2: 2000, p3: 2000 });
+    // p2 paid 3000, now owes 2000: the 1000 difference is owed back
     expect(L.amountOwed("p2", "p1")).toBe(0);
+    expect(L.amountOwed("p1", "p2")).toBe(1000);
+    expect(L.deleteExpense("e1")).toBeUndefined();
+    expect(L.listExpenses()).toEqual([]);
+    expect(L.amountOwed("p2", "p1")).toBe(0);
+    expect(L.amountOwed("p1", "p2")).toBe(3000);
   });
 
-  it("AC-39b: update keeping owed >= settled succeeds; payer change fails", () => {
+  it("AC-39b (netting): update keeping owed >= settled succeeds; payer change succeeds too and flips the pair", () => {
     const L = settled();
     expect(L.updateExpense("e1", exp({ description: "Renamed" })).description).toBe("Renamed");
     L.updateExpense("e1", exp({ amountCents: 12000 }));
     expect(L.amountOwed("p2", "p1")).toBe(1000);
-    expectLedgerError(L, () => L.updateExpense("e1", exp({ paidBy: "p3" })), "OVERPAYMENT");
+    const e = L.updateExpense("e1", exp({ paidBy: "p3" }));
+    expect(e.paidBy).toBe("p3");
+    // p2 now owes p3 3000 and p1 owes p3 3000; p2 paid p1 3000 which p1 now owes back
+    expect(L.amountOwed("p2", "p3")).toBe(3000);
+    expect(L.amountOwed("p1", "p3")).toBe(3000);
+    expect(L.amountOwed("p1", "p2")).toBe(3000);
+    expect(L.amountOwed("p2", "p1")).toBe(0);
   });
 
   it("AC-39c: deleting expense is fine once settlement is deleted", () => {
@@ -729,12 +766,14 @@ describe("invalid input", () => {
     expect(L.listExpenses()).toEqual([]);
   });
 
-  it("AC-39d: delete of a different expense is fine, covering one is not", () => {
+  it("AC-39d (netting): deleting any expense is fine, covered by a payment or not", () => {
     const L = settled();
     L.addExpense(exp({ amountCents: 5000, split: { type: "exact", shares: { p2: 5000 } } }));
     L.deleteExpense("e2");
     expect(L.amountOwed("p2", "p1")).toBe(0);
-    expectLedgerError(L, () => L.deleteExpense("e1"), "OVERPAYMENT");
+    L.deleteExpense("e1");
+    expect(L.listExpenses()).toEqual([]);
+    expect(L.amountOwed("p1", "p2")).toBe(3000);
   });
 
   it("AC-40: unknown expense/settlement", () => {
@@ -801,7 +840,6 @@ describe("invalid input", () => {
     };
     const corruptions: [string, (k: string, p: any) => void][] = [
       ["expense amount 0", (k, p) => { if (k === "amountCents" && p.paidBy !== undefined) p[k] = 0; }],
-      ["settlement exceeds owed", (k, p) => { if (k === "amountCents" && p.from !== undefined) p[k] = 999999; }],
       ["expense date invalid", (k, p) => { if (k === "date" && p.paidBy !== undefined) p[k] = "2024-02-30"; }],
       ["expense paidBy unknown", (k, p) => { if (k === "paidBy") p[k] = "p99"; }],
       ["settlement from == to", (k, p) => { if (k === "from") p.to = p.from; }],
@@ -820,6 +858,25 @@ describe("invalid input", () => {
       expect(err, name).toBeInstanceOf(LedgerError);
       expect(err.code, name).toBe("INVALID_DATA");
     }
+  });
+
+  it("AC-43c (netting): fromJSON no longer rejects data whose payments exceed debts", () => {
+    const L = withAc3();
+    L.addSettlement({ from: "p2", to: "p1", amountCents: 1000, date: D });
+    const d: any = JSON.parse(JSON.stringify(L.toJSON()));
+    const walk = (o: any) => {
+      if (o && typeof o === "object") {
+        for (const k of Object.keys(o)) {
+          if (k === "amountCents" && o.from !== undefined) o[k] = 999999;
+          else walk(o[k]);
+        }
+      }
+    };
+    walk(d);
+    const L2 = Ledger.fromJSON(d);
+    expect(L2.listSettlements()[0].amountCents).toBe(999999);
+    expect(L2.amountOwed("p1", "p2")).toBe(999999 - 3000);
+    expect(L2.amountOwed("p2", "p1")).toBe(0);
   });
 
   it("AC-44: failures consume no IDs", () => {
@@ -932,19 +989,24 @@ describe("edge cases", () => {
     );
   });
 
-  it("AC-52b: overpayment check is per direction (no netting)", () => {
+  it("AC-52b (netting): overpayment check uses the netted amount", () => {
     const L = setup();
     L.addExpense(exp({ amountCents: 2000, split: { type: "equal", participants: ["p1", "p3"] } }));
     L.addExpense(
       exp({ amountCents: 3000, paidBy: "p3", split: { type: "equal", participants: ["p1", "p3"] } }),
     );
-    L.addSettlement({ from: "p3", to: "p1", amountCents: 1000, date: D });
+    // p3 owes p1 1000, p1 owes p3 1500: net p1 owes p3 500
     expectLedgerError(
       L,
       () => L.addSettlement({ from: "p3", to: "p1", amountCents: 1, date: D }),
       "OVERPAYMENT",
     );
-    L.addSettlement({ from: "p1", to: "p3", amountCents: 1500, date: D });
+    expectLedgerError(
+      L,
+      () => L.addSettlement({ from: "p1", to: "p3", amountCents: 501, date: D }),
+      "OVERPAYMENT",
+    );
+    L.addSettlement({ from: "p1", to: "p3", amountCents: 500, date: D });
     expect(L.amountOwed("p1", "p3")).toBe(0);
     expect(L.amountOwed("p3", "p1")).toBe(0);
   });
@@ -962,7 +1024,7 @@ describe("edge cases", () => {
     expect(L.listExpenses()[999].id).toBe("e1000");
   });
 
-  it("AC-54: both lists and balance identity", () => {
+  it("AC-54 (netting): one list per person and balance identity", () => {
     const L = setup();
     L.addExpense(exp({ amountCents: 2000, split: { type: "equal", participants: ["p1", "p3"] } }));
     L.addExpense(
@@ -974,10 +1036,14 @@ describe("edge cases", () => {
       expect(s.balanceCents).toBe(s.requestTotalCents - s.payTotalCents);
       expect(s.payTotalCents).toBe(s.pay.reduce((a, x) => a + x.amountCents, 0));
       expect(s.requestTotalCents).toBe(s.request.reduce((a, x) => a + x.amountCents, 0));
+      for (const x of s.pay) expect(s.request.map((y) => y.personId)).not.toContain(x.personId);
     }
     const s1 = L.getSummary("p1");
-    expect(s1.pay.map((x) => x.personId)).toContain("p3");
-    expect(s1.request.map((x) => x.personId)).toContain("p3");
+    expect(s1.pay).toEqual([
+      { personId: "p2", amountCents: 700 },
+      { personId: "p3", amountCents: 500 },
+    ]);
+    expect(s1.request).toEqual([]);
     expect(s1.balanceCents).toBe(1000 - (1500 + 700));
   });
 });

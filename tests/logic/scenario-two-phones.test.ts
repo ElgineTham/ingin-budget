@@ -147,12 +147,13 @@ describe("two phones, one server", () => {
     const coffee = L.listExpenses().filter((e) => e.description === "Coffee");
     expect(taxi).toHaveLength(1);
     expect(coffee).toHaveLength(1);
-    expect(L.amountOwed("p2", "p1")).toBe(2800);
-    expect(L.amountOwed("p1", "p2")).toBe(500);
+    // netted: Celine owes Elgine 2800, Elgine owes Celine 500 -> Celine owes Elgine 2300
+    expect(L.amountOwed("p2", "p1")).toBe(2300);
+    expect(L.amountOwed("p1", "p2")).toBe(0);
     for (const p of [A, B]) {
       p.ui.click("person-toggle-p1");
-      expect(p.ui.childText("request-row-p1-p2", "row-amount")).toBe("$28.00");
-      expect(p.ui.childText("pay-row-p1-p2", "row-amount")).toBe("$5.00");
+      expect(p.ui.childText("request-row-p1-p2", "row-amount")).toBe("$23.00");
+      expect(p.ui.q("pay-row-p1-p2")).toBeNull();
     }
   });
 });

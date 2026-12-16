@@ -3,7 +3,16 @@ import { describe, it, expect } from "vitest";
 import { Ledger, LedgerError } from "../../src/ledger";
 import { buildScenarioA, E1, E2, E3, E4, E5, snapshot, owedMatrix, expectedMatrix, AC14 } from "./scenario";
 
-const exp = (id: string, date: string, description: string, amt: number, share: number, receiptUrl: string | null) => ({
+const exp = (
+  id: string,
+  date: string,
+  description: string,
+  amt: number,
+  share: number,
+  receiptUrl: string | null,
+  paidBy: string,
+  effect: number,
+) => ({
   kind: "expense",
   expenseId: id,
   date,
@@ -12,6 +21,8 @@ const exp = (id: string, date: string, description: string, amt: number, share: 
   shareCents: share,
   receiptUrl,
   note: null,
+  paidBy,
+  effectCents: effect,
 });
 
 function codeOf(fn: () => unknown): string {
@@ -47,41 +58,34 @@ describe("Scenario A: shares and debts", () => {
     expect(owedMatrix(buildScenarioA())).toEqual(expectedMatrix());
   });
 
-  it("AC-15 no netting: both directions exist side by side", () => {
+  it("AC-15 netting: the two directions combine into one amount (was: both directions side by side)", () => {
     const L = buildScenarioA();
-    expect(L.amountOwed("p1", "p2")).toBe(47000);
-    expect(L.amountOwed("p2", "p1")).toBe(4334);
+    expect(L.amountOwed("p1", "p2")).toBe(42666); // 47000 - 4334
+    expect(L.amountOwed("p2", "p1")).toBe(0);
     const s = L.getSummary("p1");
-    expect(s.pay.find((x) => x.personId === "p2")).toEqual({ personId: "p2", amountCents: 47000 });
-    expect(s.request.find((x) => x.personId === "p2")).toEqual({ personId: "p2", amountCents: 4334 });
+    expect(s.pay.find((x) => x.personId === "p2")).toEqual({ personId: "p2", amountCents: 42666 });
+    expect(s.request.find((x) => x.personId === "p2")).toBeUndefined();
   });
 
   it("AC-16 Elgine summary", () => {
     expect(buildScenarioA().getSummary("p1")).toEqual({
-      pay: [
-        { personId: "p2", amountCents: 47000 },
-        { personId: "p3", amountCents: 500 },
-      ],
+      pay: [{ personId: "p2", amountCents: 42666 }],
       request: [
-        { personId: "p3", amountCents: 6333 },
-        { personId: "p2", amountCents: 4334 },
+        { personId: "p3", amountCents: 5833 },
         { personId: "p4", amountCents: 3333 },
       ],
-      payTotalCents: 47500,
-      requestTotalCents: 14000,
+      payTotalCents: 42666,
+      requestTotalCents: 9166,
       balanceCents: -33500,
     });
   });
 
   it("AC-17 Celine summary", () => {
     expect(buildScenarioA().getSummary("p2")).toEqual({
-      pay: [
-        { personId: "p1", amountCents: 4334 },
-        { personId: "p3", amountCents: 501 },
-      ],
-      request: [{ personId: "p1", amountCents: 47000 }],
-      payTotalCents: 4835,
-      requestTotalCents: 47000,
+      pay: [{ personId: "p3", amountCents: 501 }],
+      request: [{ personId: "p1", amountCents: 42666 }],
+      payTotalCents: 501,
+      requestTotalCents: 42666,
       balanceCents: 42165,
     });
   });
@@ -89,13 +93,10 @@ describe("Scenario A: shares and debts", () => {
   it("AC-18 Bob and Dana summaries; the four balances add up to 0", () => {
     const L = buildScenarioA();
     expect(L.getSummary("p3")).toEqual({
-      pay: [{ personId: "p1", amountCents: 6333 }],
-      request: [
-        { personId: "p2", amountCents: 501 },
-        { personId: "p1", amountCents: 500 },
-      ],
-      payTotalCents: 6333,
-      requestTotalCents: 1001,
+      pay: [{ personId: "p1", amountCents: 5833 }],
+      request: [{ personId: "p2", amountCents: 501 }],
+      payTotalCents: 5833,
+      requestTotalCents: 501,
       balanceCents: -5332,
     });
     const d = L.getSummary("p4");
@@ -107,15 +108,32 @@ describe("Scenario A: shares and debts", () => {
 });
 
 describe("Scenario A: breakdowns", () => {
-  it("AC-19 breakdown p2 owes p1", () => {
+  const settlement = (id: string, date: string, amt: number, note: string | null, from: string, to: string, effect: number) => ({
+    kind: "settlement",
+    settlementId: id,
+    date,
+    amountCents: amt,
+    note,
+    from,
+    to,
+    effectCents: effect,
+  });
+  const R1 = "https://example.com/r1";
+  const R3 = "https://example.com/r3";
+  const R4 = "https://example.com/r4";
+
+  it("AC-19 breakdown p2 -> p1 is negative: Elgine actually owes Celine 42666", () => {
     expect(buildScenarioA().getBreakdown("p2", "p1")).toEqual({
       debtorId: "p2",
       creditorId: "p1",
-      totalCents: 4334,
+      totalCents: -42666,
       items: [
-        exp("e1", "2024-03-01", "Groceries", 9001, 3000, "https://example.com/r1"),
-        exp("e4", "2024-03-04", "Gift", 10000, 3334, "https://example.com/r4"),
-        { kind: "settlement", settlementId: "s1", date: "2024-03-06", amountCents: 2000, note: "venmo" },
+        exp("e1", "2024-03-01", "Groceries", 9001, 3000, R1, "p1", 3000),
+        exp("e2", "2024-03-02", "Concert", 12000, 7000, null, "p2", -7000),
+        exp("e4", "2024-03-04", "Gift", 10000, 3334, R4, "p1", 3334),
+        exp("e5", "2024-03-05", "Rent", 100000, 50000, null, "p2", -50000),
+        settlement("s1", "2024-03-06", 2000, "venmo", "p2", "p1", -2000),
+        settlement("s2", "2024-03-07", 10000, null, "p1", "p2", 10000),
       ],
     });
   });
@@ -125,42 +143,61 @@ describe("Scenario A: breakdowns", () => {
     expect(L.getBreakdown("p1", "p2")).toEqual({
       debtorId: "p1",
       creditorId: "p2",
-      totalCents: 47000,
+      totalCents: 42666,
       items: [
-        exp("e2", "2024-03-02", "Concert", 12000, 7000, null),
-        exp("e5", "2024-03-05", "Rent", 100000, 50000, null),
-        { kind: "settlement", settlementId: "s2", date: "2024-03-07", amountCents: 10000, note: null },
+        exp("e1", "2024-03-01", "Groceries", 9001, 3000, R1, "p1", -3000),
+        exp("e2", "2024-03-02", "Concert", 12000, 7000, null, "p2", 7000),
+        exp("e4", "2024-03-04", "Gift", 10000, 3334, R4, "p1", -3334),
+        exp("e5", "2024-03-05", "Rent", 100000, 50000, null, "p2", 50000),
+        settlement("s1", "2024-03-06", 2000, "venmo", "p2", "p1", 2000),
+        settlement("s2", "2024-03-07", 10000, null, "p1", "p2", -10000),
       ],
     });
     expect(L.getBreakdown("p3", "p1")).toEqual({
       debtorId: "p3",
       creditorId: "p1",
-      totalCents: 6333,
+      totalCents: 5833,
       items: [
-        exp("e1", "2024-03-01", "Groceries", 9001, 3000, "https://example.com/r1"),
-        exp("e4", "2024-03-04", "Gift", 10000, 3333, "https://example.com/r4"),
+        exp("e1", "2024-03-01", "Groceries", 9001, 3000, R1, "p1", 3000),
+        exp("e3", "2024-03-03", "Taxi", 1001, 500, R3, "p3", -500),
+        exp("e4", "2024-03-04", "Gift", 10000, 3333, R4, "p1", 3333),
       ],
     });
     expect(L.getBreakdown("p4", "p1")).toEqual({
       debtorId: "p4",
       creditorId: "p1",
       totalCents: 3333,
-      items: [exp("e4", "2024-03-04", "Gift", 10000, 3333, "https://example.com/r4")],
+      items: [exp("e4", "2024-03-04", "Gift", 10000, 3333, R4, "p1", 3333)],
     });
     expect(L.getBreakdown("p1", "p3")).toEqual({
       debtorId: "p1",
       creditorId: "p3",
-      totalCents: 500,
-      items: [exp("e3", "2024-03-03", "Taxi", 1001, 500, "https://example.com/r3")],
+      totalCents: -5833,
+      items: [
+        exp("e1", "2024-03-01", "Groceries", 9001, 3000, R1, "p1", -3000),
+        exp("e3", "2024-03-03", "Taxi", 1001, 500, R3, "p3", 500),
+        exp("e4", "2024-03-04", "Gift", 10000, 3333, R4, "p1", -3333),
+      ],
     });
     expect(L.getBreakdown("p2", "p3")).toEqual({
       debtorId: "p2",
       creditorId: "p3",
       totalCents: 501,
-      items: [exp("e3", "2024-03-03", "Taxi", 1001, 501, "https://example.com/r3")],
+      items: [exp("e3", "2024-03-03", "Taxi", 1001, 501, R3, "p3", 501)],
     });
-    expect(L.getBreakdown("p3", "p2")).toEqual({ debtorId: "p3", creditorId: "p2", totalCents: 0, items: [] });
-    expect(L.getBreakdown("p1", "p4")).toEqual({ debtorId: "p1", creditorId: "p4", totalCents: 0, items: [] });
+    expect(L.getBreakdown("p3", "p2")).toEqual({
+      debtorId: "p3",
+      creditorId: "p2",
+      totalCents: -501,
+      items: [exp("e3", "2024-03-03", "Taxi", 1001, 501, R3, "p3", -501)],
+    });
+    expect(L.getBreakdown("p1", "p4")).toEqual({
+      debtorId: "p1",
+      creditorId: "p4",
+      totalCents: -3333,
+      items: [exp("e4", "2024-03-04", "Gift", 10000, 3333, R4, "p1", -3333)],
+    });
+    expect(L.getBreakdown("p4", "p2")).toEqual({ debtorId: "p4", creditorId: "p2", totalCents: 0, items: [] });
   });
 });
 
@@ -169,10 +206,11 @@ describe("Scenario A: edits", () => {
     const L = buildScenarioA();
     const e = L.updateExpense("e1", { ...E1, amountCents: 9003 } as any);
     expect(e.shares).toEqual({ p1: 3001, p2: 3001, p3: 3001 });
-    // SPEC PROBLEM: the spec text says amountOwed(p2,p1)=5335, but by the reference-model rules it is
-    // 3001 (e1) + 3334 (e4) - 2000 (s1) = 4335. The rule-derived value is asserted here.
-    expect(L.amountOwed("p2", "p1")).toBe(4335);
-    expect(L.amountOwed("p3", "p1")).toBe(6334);
+    // Gross p2>p1 is 3001 (e1) + 3334 (e4) - 2000 (s1) = 4335 and p1>p2 is 47000; netted: p1 owes p2 42665.
+    // (p3>p1 gross 3001 + 3333 = 6334, p1>p3 500, netted 5834.)
+    expect(L.amountOwed("p2", "p1")).toBe(0);
+    expect(L.amountOwed("p1", "p2")).toBe(42665);
+    expect(L.amountOwed("p3", "p1")).toBe(5834);
     expect(sumBalances(L)).toBe(0);
   });
 
@@ -183,21 +221,28 @@ describe("Scenario A: edits", () => {
     expect(owedMatrix(L)).toEqual(expectedMatrix(AC14));
   });
 
-  it("AC-22b deleting e5 is blocked (OVERPAYMENT) and changes nothing; after deleting s2 it succeeds", () => {
+  it("AC-22b (netting) deleting e5 now succeeds (no OVERPAYMENT) and the pair flips; same after deleting s2 first", () => {
     const L = buildScenarioA();
-    const before = snapshot(L);
-    expect(codeOf(() => L.deleteExpense("e5"))).toBe("OVERPAYMENT");
-    expect(snapshot(L)).toBe(before);
-    L.deleteSettlement("s2");
-    L.deleteExpense("e5");
-    expect(L.amountOwed("p1", "p2")).toBe(7000);
+    expect(codeOf(() => L.deleteExpense("e5"))).toBe("NO_ERROR");
+    // net(p2,p1) = (3000+3334) - 7000 - 2000 + 10000 = 7334
+    expect(L.amountOwed("p2", "p1")).toBe(7334);
+    expect(L.amountOwed("p1", "p2")).toBe(0);
+    expect(sumBalances(L)).toBe(0);
+    const M = buildScenarioA();
+    M.deleteSettlement("s2");
+    M.deleteExpense("e5");
+    // net(p1,p2) = 7000 - (3000 + 3334) + 2000 = 2666 (gross p1>p2 was 7000)
+    expect(M.amountOwed("p1", "p2")).toBe(2666);
+    expect(M.amountOwed("p2", "p1")).toBe(0);
   });
 
   it("AC-22c deleting e4", () => {
     const L = buildScenarioA();
     L.deleteExpense("e4");
-    expect(L.amountOwed("p2", "p1")).toBe(1000);
-    expect(L.amountOwed("p3", "p1")).toBe(3000);
+    // netted: p2>p1 gross 1000 vs p1>p2 47000 -> p1 owes p2 46000; p3>p1 3000 vs p1>p3 500 -> 2500
+    expect(L.amountOwed("p2", "p1")).toBe(0);
+    expect(L.amountOwed("p1", "p2")).toBe(46000);
+    expect(L.amountOwed("p3", "p1")).toBe(2500);
     expect(L.amountOwed("p4", "p1")).toBe(0);
     expect(L.getSummary("p4").pay).toEqual([]);
   });
@@ -206,10 +251,12 @@ describe("Scenario A: edits", () => {
     const L = buildScenarioA();
     const e = L.updateExpense("e1", { ...E1, paidBy: "p3" } as any);
     expect(e.shares).toEqual({ p1: 3000, p2: 3000, p3: 3001 });
-    expect(L.amountOwed("p1", "p3")).toBe(3500);
+    // gross: p1>p3 3500, p3>p1 3333 -> netted p1 owes p3 167; p2>p3 3501; p2>p1 1334 vs p1>p2 47000 -> p1 owes p2 45666
+    expect(L.amountOwed("p1", "p3")).toBe(167);
+    expect(L.amountOwed("p3", "p1")).toBe(0);
     expect(L.amountOwed("p2", "p3")).toBe(3501);
-    expect(L.amountOwed("p3", "p1")).toBe(3333);
-    expect(L.amountOwed("p2", "p1")).toBe(1334);
+    expect(L.amountOwed("p2", "p1")).toBe(0);
+    expect(L.amountOwed("p1", "p2")).toBe(45666);
     expect(sumBalances(L)).toBe(0);
   });
 });

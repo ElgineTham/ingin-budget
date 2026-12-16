@@ -118,6 +118,8 @@ describe("Expense notes: ledger", () => {
       shareCents: 1500,
       receiptUrl: null,
       note: "Celine's birthday",
+      paidBy: "p1",
+      effectCents: 1500,
     });
   });
 
@@ -153,6 +155,8 @@ describe("Expense notes: ledger", () => {
   it("AC-7: old-format data (no note keys) loads with note null and unchanged balances", () => {
     const L = setup();
     L.addExpense(dinner());
+    // netting: the payment must be recorded while Celine still owes Elgine on net, i.e. before Rent
+    L.addSettlement({ from: "p2", to: "p1", amountCents: 500, date: D, note: "venmo" });
     L.addExpense(
       dinner({
         description: "Rent",
@@ -161,7 +165,6 @@ describe("Expense notes: ledger", () => {
         split: { type: "equal", participants: ["p1", "p2", "p3"] },
       }),
     );
-    L.addSettlement({ from: "p2", to: "p1", amountCents: 500, date: D, note: "venmo" });
     const old = plain(L.toJSON());
     const recs = expenseRecords(old);
     expect(recs).toHaveLength(2);
@@ -221,7 +224,7 @@ describe("Expense notes: ledger", () => {
     expectLedgerError(L, () => L.updateExpense("e99", dinner({ note: bad })), "UNKNOWN_EXPENSE");
   });
 
-  it("AC-14: updateExpense OVERPAYMENT takes priority over INVALID_NOTE; expense unchanged", () => {
+  it("AC-14 (netting): updateExpense no longer has an OVERPAYMENT check, so INVALID_NOTE is reported; expense unchanged", () => {
     const L = setup();
     L.addExpense(dinner({ note: "orig" }));
     L.addSettlement({ from: "p2", to: "p1", amountCents: 1500, date: D });
@@ -233,7 +236,7 @@ describe("Expense notes: ledger", () => {
           "e1",
           dinner({ split: { type: "exact", shares: { p1: 2000, p2: 1000 } }, note: "x".repeat(201) }),
         ),
-      "OVERPAYMENT",
+      "INVALID_NOTE",
     );
     expect(L.getExpense("e1")).toEqual(before);
     expect(L.getExpense("e1").note).toBe("orig");

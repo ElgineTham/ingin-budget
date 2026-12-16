@@ -69,9 +69,10 @@ export interface Summary {
 export type BreakdownItem =
   | { kind: "expense"; expenseId: string; date: string; description: string;
       expenseAmountCents: number; shareCents: number; receiptUrl: string | null;
-      note: string | null }
+      note: string | null; paidBy: string; effectCents: number }
   | { kind: "settlement"; settlementId: string; date: string;
-      amountCents: number; note: string | null };
+      amountCents: number; note: string | null; from: string; to: string;
+      effectCents: number };
 
 export interface Breakdown {
   debtorId: string;
@@ -231,28 +232,6 @@ function normExpense(input: unknown, people: Map<string, Person>): NormExpense {
   return { description, amountCents, paidBy, date, splitType: split.type, shares, receiptUrl };
 }
 
-/** Owed amounts (shares minus settlements) keyed by "debtor|creditor". */
-function computeOwed(expenses: Expense[], settlements: Settlement[]): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const e of expenses) {
-    for (const [x, s] of Object.entries(e.shares)) {
-      if (x === e.paidBy) continue;
-      const k = x + "|" + e.paidBy;
-      m.set(k, (m.get(k) ?? 0) + s);
-    }
-  }
-  for (const s of settlements) {
-    const k = s.from + "|" + s.to;
-    m.set(k, (m.get(k) ?? 0) - s.amountCents);
-  }
-  return m;
-}
-
-function hasNegative(m: Map<string, number>): boolean {
-  for (const v of m.values()) if (v < 0) return true;
-  return false;
-}
-
 function copyExpense(e: Expense): Expense {
   return {
     id: e.id,
@@ -333,9 +312,6 @@ export class Ledger {
     const n = normExpense(input, this.peopleById);
     const old = this.expenses[idx];
     const stored: StoredExpense = { id: old.id, ...n, note: null, seq: old.seq };
-    const hypo = this.expenses.slice();
-    hypo[idx] = stored;
-    if (hasNegative(computeOwed(hypo, this.settlements))) fail("OVERPAYMENT");
     stored.note = normNote(isObj(input) ? input.note : undefined);
     this.expenses[idx] = stored;
     return copyExpense(stored);
@@ -344,9 +320,7 @@ export class Ledger {
   deleteExpense(id: string): void {
     const idx = this.expenses.findIndex((e) => e.id === id);
     if (idx < 0) fail("UNKNOWN_EXPENSE");
-    const hypo = this.expenses.filter((_, i) => i !== idx);
-    if (hasNegative(computeOwed(hypo, this.settlements))) fail("OVERPAYMENT");
-    this.expenses = hypo;
+    this.expenses = this.expenses.filter((_, i) => i !== idx);
   }
 
   getExpense(id: string): Expense {
@@ -375,17 +349,28 @@ export class Ledger {
     if (a === b) fail("SAME_PERSON");
   }
 
-  private owed(debtor: string, creditor: string): number {
+  private shareOf(a: string, b: string): number {
     let total = 0;
     for (const e of this.expenses) {
-      if (e.paidBy === creditor && Object.prototype.hasOwnProperty.call(e.shares, debtor)) {
-        total += e.shares[debtor];
-      }
-    }
-    for (const s of this.settlements) {
-      if (s.from === debtor && s.to === creditor) total -= s.amountCents;
+      if (e.paidBy === b && Object.prototype.hasOwnProperty.call(e.shares, a)) total += e.shares[a];
     }
     return total;
+  }
+
+  private paid(a: string, b: string): number {
+    let total = 0;
+    for (const s of this.settlements) {
+      if (s.from === a && s.to === b) total += s.amountCents;
+    }
+    return total;
+  }
+
+  private net(a: string, b: string): number {
+    return this.shareOf(a, b) - this.shareOf(b, a) - this.paid(a, b) + this.paid(b, a);
+  }
+
+  private owed(debtor: string, creditor: string): number {
+    return Math.max(0, this.net(debtor, creditor));
   }
 
   // Settlements
@@ -452,33 +437,45 @@ export class Ledger {
   getBreakdown(debtorId: string, creditorId: string): Breakdown {
     this.checkPair(debtorId, creditorId);
     const entries: { seq: number; date: string; item: BreakdownItem }[] = [];
+    const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
     for (const e of this.expenses) {
-      if (e.paidBy === creditorId && Object.prototype.hasOwnProperty.call(e.shares, debtorId)) {
-        entries.push({
-          seq: e.seq, date: e.date,
-          item: {
-            kind: "expense", expenseId: e.id, date: e.date, description: e.description,
-            expenseAmountCents: e.amountCents, shareCents: e.shares[debtorId],
-            receiptUrl: e.receiptUrl, note: e.note,
-          },
-        });
+      let share: number | null = null;
+      let effect = 0;
+      if (e.paidBy === creditorId && has(e.shares, debtorId)) {
+        share = e.shares[debtorId];
+        effect = share;
+      } else if (e.paidBy === debtorId && has(e.shares, creditorId)) {
+        share = e.shares[creditorId];
+        effect = -share;
       }
+      if (share === null) continue;
+      entries.push({
+        seq: e.seq, date: e.date,
+        item: {
+          kind: "expense", expenseId: e.id, date: e.date, description: e.description,
+          expenseAmountCents: e.amountCents, shareCents: share,
+          receiptUrl: e.receiptUrl, note: e.note,
+          paidBy: e.paidBy, effectCents: effect,
+        },
+      });
     }
     for (const s of this.settlements) {
-      if (s.from === debtorId && s.to === creditorId) {
-        entries.push({
-          seq: s.seq, date: s.date,
-          item: {
-            kind: "settlement", settlementId: s.id, date: s.date,
-            amountCents: s.amountCents, note: s.note,
-          },
-        });
-      }
+      const fwd = s.from === debtorId && s.to === creditorId;
+      const back = s.from === creditorId && s.to === debtorId;
+      if (!fwd && !back) continue;
+      entries.push({
+        seq: s.seq, date: s.date,
+        item: {
+          kind: "settlement", settlementId: s.id, date: s.date,
+          amountCents: s.amountCents, note: s.note, from: s.from, to: s.to,
+          effectCents: fwd ? -s.amountCents : s.amountCents,
+        },
+      });
     }
     entries.sort((a, b) => cmpDate(a.date, b.date) || a.seq - b.seq);
     return {
       debtorId, creditorId,
-      totalCents: this.owed(debtorId, creditorId),
+      totalCents: this.net(debtorId, creditorId),
       items: entries.map((x) => x.item),
     };
   }
@@ -615,7 +612,6 @@ export class Ledger {
       });
     }
 
-    if (hasNegative(computeOwed(L.expenses, L.settlements))) bad();
 
     L.nextPerson = nextPerson;
     L.nextExpense = nextExpense;

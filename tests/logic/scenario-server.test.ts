@@ -43,7 +43,8 @@ describe("Scenario A through handleRequest", () => {
 
     const served = Ledger.fromJSON(g.json.data);
     expect(served.getExpense("e4").receiptUrl).toBe("https://example.com/r4");
-    expect(served.amountOwed("p2", "p1")).toBe(4334);
+    expect(served.amountOwed("p2", "p1")).toBe(0); // netted: Elgine owes Celine 42666
+    expect(served.amountOwed("p1", "p2")).toBe(42666);
     expect(served.getSummary("p1").balanceCents).toBe(-33500);
 
     const bad = await call(store, "POST", { action: "addExpense", input: { ...E4, receiptUrl: "javascript:alert(1)" } });

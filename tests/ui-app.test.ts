@@ -112,13 +112,11 @@ describe("dashboard", () => {
     expect(attr("pay-row-p1-p2", "href")).toBe("#/breakdown/p1/p2");
     expect(must("pay-row-p1-p2").tagName).toBe("A");
     expect(rowText("pay-row-p1-p2", "row-name")).toBe("Celine");
-    expect(rowText("pay-row-p1-p2", "row-amount")).toBe("$70.00");
-    expect(ids("request-row-p1-")).toEqual(["request-row-p1-p2", "request-row-p1-p3"]);
-    expect(rowText("request-row-p1-p2", "row-name")).toBe("Celine");
-    expect(rowText("request-row-p1-p2", "row-amount")).toBe("$30.00");
+    expect(rowText("pay-row-p1-p2", "row-amount")).toBe("$40.00"); // netted: 70 - 30
+    expect(ids("request-row-p1-")).toEqual(["request-row-p1-p3"]);
+    expect(q("request-row-p1-p2")).toBeNull();
     expect(rowText("request-row-p1-p3", "row-name")).toBe("Bob");
     expect(rowText("request-row-p1-p3", "row-amount")).toBe("$30.00");
-    expect(attr("request-row-p1-p2", "href")).toBe("#/breakdown/p2/p1");
     expect(attr("request-row-p1-p3", "href")).toBe("#/breakdown/p3/p1");
     expect(q("pay-empty-p1")).toBeNull();
     expect(q("request-empty-p1")).toBeNull();
@@ -126,13 +124,12 @@ describe("dashboard", () => {
     expect(q("person-toggle-p3")).toBeNull();
   });
 
-  it("AC-15 rows for p2 mirror p1 (pay to Elgine none, request from Elgine)", () => {
+  it("AC-15 rows for p2 mirror p1 (netted: nothing to pay, request from Elgine)", () => {
     mount(memStore(seed15()), "");
     click("person-toggle-p2");
-    expect(ids("pay-row-p2-")).toEqual(["pay-row-p2-p1"]);
-    expect(rowText("pay-row-p2-p1", "row-amount")).toBe("$30.00");
+    expect(ids("pay-row-p2-")).toEqual([]);
     expect(ids("request-row-p2-")).toEqual(["request-row-p2-p1"]);
-    expect(rowText("request-row-p2-p1", "row-amount")).toBe("$70.00");
+    expect(rowText("request-row-p2-p1", "row-amount")).toBe("$40.00");
     expect(attr("request-row-p2-p1", "href")).toBe("#/breakdown/p1/p2");
   });
 
@@ -182,7 +179,7 @@ describe("dashboard", () => {
     go(href);
     expect(q("person-card-p1")).toBeNull();
     expect(text("breakdown-title")).toBe("Elgine owes Celine");
-    expect(text("breakdown-total")).toBe("$70.00");
+    expect(text("breakdown-total")).toBe("$40.00");
   });
 });
 
@@ -195,14 +192,14 @@ describe("breakdown", () => {
 
     expect(rowText("breakdown-item-e2", "item-date")).toBe("Mar 1, 2024");
     expect(rowText("breakdown-item-e2", "item-label")).toBe("Loan");
-    expect(rowText("breakdown-item-e2", "item-amount")).toBe("$50.00");
-    expect(rowText("breakdown-item-e2", "item-detail")).toBe("Share of $50.00");
+    expect(rowText("breakdown-item-e2", "item-amount")).toBe("-$50.00");
+    expect(rowText("breakdown-item-e2", "item-detail")).toBe("Share of $50.00, paid by Elgine");
     expect(inRow("breakdown-item-e2", "item-receipt")).toBeNull();
 
     expect(rowText("breakdown-item-e1", "item-date")).toBe("Mar 5, 2024");
     expect(rowText("breakdown-item-e1", "item-label")).toBe("Groceries");
-    expect(rowText("breakdown-item-e1", "item-amount")).toBe("$30.00");
-    expect(rowText("breakdown-item-e1", "item-detail")).toBe("Share of $90.00");
+    expect(rowText("breakdown-item-e1", "item-amount")).toBe("-$30.00");
+    expect(rowText("breakdown-item-e1", "item-detail")).toBe("Share of $90.00, paid by Elgine");
     const r = inRow("breakdown-item-e1", "item-receipt")!;
     expect(r.tagName).toBe("A");
     expect(r.getAttribute("href")).toBe("https://example.com/r1");
@@ -212,7 +209,7 @@ describe("breakdown", () => {
 
     expect(rowText("breakdown-item-s1", "item-date")).toBe("Mar 10, 2024");
     expect(rowText("breakdown-item-s1", "item-label")).toBe("Payment");
-    expect(rowText("breakdown-item-s1", "item-amount")).toBe("-$20.00");
+    expect(rowText("breakdown-item-s1", "item-amount")).toBe("+$20.00");
     expect(rowText("breakdown-item-s1", "item-note")).toBe("venmo");
     expect(inRow("breakdown-item-s1", "item-receipt")).toBeNull();
 
@@ -228,7 +225,7 @@ describe("breakdown", () => {
     L.addSettlement({ from: "p2", to: "p1", amountCents: 100, date: "2024-03-06" });
     mount(memStore(L), "#/breakdown/p2/p1");
     expect(inRow("breakdown-item-s1", "item-note")).toBeNull();
-    expect(rowText("breakdown-item-s1", "item-amount")).toBe("-$1.00");
+    expect(rowText("breakdown-item-s1", "item-amount")).toBe("+$1.00");
   });
 
   it("AC-18 no history", () => {
@@ -379,18 +376,19 @@ describe("history", () => {
     expectUnsaved(store, before);
   });
 
-  it("AC-41 deleting an expense whose debt was settled fails", () => {
+  it("AC-41 (netting) deleting an expense whose debt was settled now succeeds; the pair flips", () => {
     const L = base();
     L.addExpense(eq({ split: { type: "equal", participants: ["p1", "p2"] } }));
     L.addSettlement({ from: "p2", to: "p1", amountCents: 4500, date: "2024-03-06" });
     const store = memStore(L);
     mount(store, "#/history");
-    const before = state(store);
     click("history-delete-e1");
     click("history-confirm-yes-e1");
-    expect(q("history-row-e1")).not.toBeNull();
-    expect(text("form-error")).toBe(MSG.OVER);
-    expectUnsaved(store, before);
+    expect(q("history-row-e1")).toBeNull();
+    expect(q("form-error")).toBeNull();
+    expect(stored(store).listExpenses()).toEqual([]);
+    expect(stored(store).listSettlements()).toHaveLength(1);
+    expect(stored(store).amountOwed("p1", "p2")).toBe(4500);
     expect(hash()).toBe("#/history");
   });
 });

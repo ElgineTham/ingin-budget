@@ -59,7 +59,19 @@ export function nextIds(L: Ledger): { p: string; e: string; s: string } {
     date: D,
     split: { type: "exact", shares: { p2: 1 } },
   }).id;
-  const s = c.addSettlement({ from: "p2", to: "p1", amountCents: 1, date: D }).id;
+  // With pairwise netting a payment is only valid in the direction that is actually owed,
+  // so pick that direction (adding one more probe expense on the clone if the pair is square).
+  if (c.amountOwed("p2", "p1") < 1 && c.amountOwed("p1", "p2") < 1) {
+    c.addExpense({
+      description: "probe 2",
+      amountCents: 1,
+      paidBy: "p1",
+      date: D,
+      split: { type: "exact", shares: { p2: 1 } },
+    });
+  }
+  const [from, to] = c.amountOwed("p2", "p1") >= 1 ? ["p2", "p1"] : ["p1", "p2"];
+  const s = c.addSettlement({ from, to, amountCents: 1, date: D }).id;
   return { p, e, s };
 }
 

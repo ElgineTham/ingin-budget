@@ -51,12 +51,15 @@ export const PEOPLE = ["Elgine", "Celine", "Bob", "Dana"];
 
 export const SCENARIO_ACTIONS: ScenarioAction[] = [
   ...PEOPLE.map((name) => ({ action: "addPerson" as const, name })),
+  // Pairwise netting: s1 (Celine pays Elgine 2000) is only valid while Celine still owes Elgine on net,
+  // so it must be recorded right after e1 (before e2/e5 flip the pair). Ids and dates are unchanged;
+  // all dates are distinct, so creation order does not affect any ordering.
   { action: "addExpense", input: E1 },
+  { action: "addSettlement", input: S1 },
   { action: "addExpense", input: E2 },
   { action: "addExpense", input: E3 },
   { action: "addExpense", input: E4 },
   { action: "addExpense", input: E5 },
-  { action: "addSettlement", input: S1 },
   { action: "addSettlement", input: S2 },
 ];
 
@@ -83,12 +86,13 @@ export function owedMatrix(L: Ledger, ids = ["p1", "p2", "p3", "p4"]): Record<st
   return out;
 }
 
-/** Expected AC-14 matrix: every ordered pair, 0 unless listed. */
+/**
+ * Expected AC-14 matrix under pairwise netting (specs/pairwise-netting.md): every ordered pair,
+ * 0 unless listed. Gross values were p1>p2 47000, p2>p1 4334, p1>p3 500, p3>p1 6333.
+ */
 export const AC14: Record<string, number> = {
-  "p1>p2": 47000,
-  "p2>p1": 4334,
-  "p1>p3": 500,
-  "p3>p1": 6333,
+  "p1>p2": 42666,
+  "p3>p1": 5833,
   "p2>p3": 501,
   "p4>p1": 3333,
 };

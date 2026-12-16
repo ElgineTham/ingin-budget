@@ -461,7 +461,13 @@ export function mountApp(
     const lg = L();
     const ids = new Set(lg.listPeople().map((p) => p.id));
     if (debtorId === creditorId || !ids.has(debtorId) || !ids.has(creditorId)) return notFoundScreen();
-    const bd = lg.getBreakdown(debtorId, creditorId);
+    let bd = lg.getBreakdown(debtorId, creditorId);
+    if (bd.totalCents < 0) {
+      [debtorId, creditorId] = [creditorId, debtorId];
+      bd = lg.getBreakdown(debtorId, creditorId);
+    }
+    const dName = lg.getPerson(debtorId).name;
+    const cName = lg.getPerson(creditorId).name;
     const screen = el(
       "section",
       { cls: "screen" },
@@ -483,21 +489,37 @@ export function mountApp(
       el(
         "p",
         { t: "breakdown-explain", cls: "hint" },
-        `${lg.getPerson(debtorId).name}'s share of what ${lg.getPerson(creditorId).name} paid, minus payments back.`,
+        `Plus is in ${dName}'s favor, minus is in ${cName}'s favor. Together they make what ${dName} owes.`,
       ),
     );
+    if (bd.totalCents === 0 && bd.items.length > 0) {
+      screen.append(el("p", { t: "breakdown-settled", cls: "hint" }, "All settled."));
+    }
     if (bd.items.length === 0) {
       screen.append(el("p", { t: "breakdown-empty", cls: "empty" }, "No history yet"));
     }
     for (const it of bd.items) {
       if (it.kind === "expense") {
+        const byDebtor = it.paidBy === debtorId;
         const item = el(
           "div",
-          { t: `breakdown-item-${it.expenseId}`, cls: "item" },
+          {
+            t: `breakdown-item-${it.expenseId}`,
+            cls: "item",
+            "data-effect": it.effectCents > 0 ? "plus" : "minus",
+          },
           el("span", { t: "item-date", cls: "item-date" }, formatDate(it.date)),
           el("span", { t: "item-label", cls: "item-label" }, it.description),
-          el("span", { t: "item-amount", cls: "item-amount" }, formatCents(it.shareCents)),
-          el("span", { t: "item-detail", cls: "item-detail" }, "Share of " + formatCents(it.expenseAmountCents)),
+          el(
+            "span",
+            { t: "item-amount", cls: "item-amount" },
+            (byDebtor ? "+" : "-") + formatCents(it.shareCents),
+          ),
+          el(
+            "span",
+            { t: "item-detail", cls: "item-detail" },
+            `Share of ${formatCents(it.expenseAmountCents)}, paid by ${byDebtor ? dName : cName}`,
+          ),
         );
         if (it.note !== null) {
           item.append(el("span", { t: "item-note", cls: "item-note" }, it.note));
@@ -519,12 +541,25 @@ export function mountApp(
         }
         screen.append(item);
       } else {
+        const fromCreditor = it.from === creditorId;
         const item = el(
           "div",
-          { t: `breakdown-item-${it.settlementId}`, cls: "item settlement" },
+          {
+            t: `breakdown-item-${it.settlementId}`,
+            cls: "item settlement",
+            "data-effect": it.effectCents > 0 ? "plus" : "minus",
+          },
           el("span", { t: "item-date", cls: "item-date" }, formatDate(it.date)),
-          el("span", { t: "item-label", cls: "item-label" }, "Payment"),
-          el("span", { t: "item-amount", cls: "item-amount" }, "-" + formatCents(it.amountCents)),
+          el(
+            "span",
+            { t: "item-label", cls: "item-label" },
+            fromCreditor ? `Payment from ${cName}` : "Payment",
+          ),
+          el(
+            "span",
+            { t: "item-amount", cls: "item-amount" },
+            (fromCreditor ? "-" : "+") + formatCents(it.amountCents),
+          ),
         );
         if (it.note !== null) item.append(el("span", { t: "item-note", cls: "item-note" }, it.note));
         screen.append(item);
